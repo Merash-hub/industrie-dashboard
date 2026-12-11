@@ -31,7 +31,7 @@ fertiges Produkt.
   `Microsoft.EntityFrameworkCore` sein).
 - **Logging**: Serilog (Konsole + Datei)
 - **Tests**: xUnit 2.9.3 (`xunit.runner.visualstudio` 4.0.1,
-  `Microsoft.NET.Test.Sdk` 18.11.0, `coverlet.collector` 10.1.0). Tests, die
+  `Microsoft.NET.Test.Sdk` 18.12.0, `coverlet.collector` 10.1.1). Tests, die
   `PrototypBenutzerKontext` brauchen, tragen `[NurImDebugBuildFact]` bzw.
   `[NurImDebugBuildTheory]` und werden in Release mit Begründung
   übersprungen; `[NurImReleaseBuildFact]` prüft, dass sich der

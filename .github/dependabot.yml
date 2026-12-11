@@ -45,6 +45,12 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.Extensions.*"
         update-types: ["version-update:semver-major"]
+      # Serilog.Extensions.Logging hat dieselbe Hauptversion wie .NET:
+      # Version 11 zieht Microsoft.Extensions 11 nach (Grund fuer PR #18,
+      # der Microsoft.Extensions trotz der Sperre oben auf 11 heben wollte).
+      # Beim Umstieg auf .NET 11 zusammen mit den Regeln oben entfernen.
+      - dependency-name: "Serilog.Extensions.Logging"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

@@ -38,6 +38,11 @@ Grundlage: `docs/auftrag-ci-readme.md` (Stufe 1b: CI, Lieferkette, README).
   `xunit.runner.visualstudio` 2.4.5 → 4.0.1 (24ca95e), `MaterialDesignThemes` 5.3.2 → 5.4.0
   (98fa01d), GitHub-Aktionen `setup-dotnet` 6.0.0 → 6.1.0 (15ea078) und `upload-artifact`
   7.0.1 → 7.0.2 (e32aebc).
+- Weitere Paketupdates von Dependabot nach grünem CI-Lauf: `Microsoft.NET.Test.Sdk`
+  18.11.1 → 18.12.0 (13d2e38, PR #15) und `coverlet.collector` 10.1.0 → 10.1.1 (af90cbe, PR #16).
+- Dependabot: Major-Sprünge jetzt auch für `Serilog.Extensions.Logging` gesperrt. Das Paket
+  hat dieselbe Hauptversion wie .NET; Version 11 hätte Microsoft.Extensions auf 11 gezogen
+  (PR #18, geschlossen). Das Projekt bleibt auf .NET 10.
 - Werkzeugmanifest von `dotnet-tools.json` nach `.config/dotnet-tools.json` verschoben, weil
   Dependabot es nur dort findet; `dotnet-ef` 10.0.11 → 10.0.13, passend zu EF Core.
 - Dependabot schlägt neue Versionen erst vor, wenn sie mindestens 14 Tage alt sind
