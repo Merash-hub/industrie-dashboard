@@ -40,6 +40,8 @@ Grundlage: `docs/auftrag-ci-readme.md` (Stufe 1b: CI, Lieferkette, README).
   7.0.1 → 7.0.2 (e32aebc).
 - Weitere Paketupdates von Dependabot nach grünem CI-Lauf: `Microsoft.NET.Test.Sdk`
   18.11.1 → 18.12.0 (13d2e38, PR #15) und `coverlet.collector` 10.1.0 → 10.1.1 (af90cbe, PR #16).
+- Diagramm-Bibliothek `LiveChartsCore.SkiaSharpView.WPF` (LiveCharts2) 2.0.5 → 2.2.0
+  (93bfa6b, PR #17), nach grünem CI-Lauf und Sichtprüfung der App gemergt.
 - Dependabot: Major-Sprünge jetzt auch für `Serilog.Extensions.Logging` gesperrt. Das Paket
   hat dieselbe Hauptversion wie .NET; Version 11 hätte Microsoft.Extensions auf 11 gezogen
   (PR #18, geschlossen). Das Projekt bleibt auf .NET 10.

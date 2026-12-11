@@ -14,7 +14,7 @@ fertiges Produkt.
 - **C# / .NET 10** (LTS bis 11/2028). Ursprünglich .NET 8, bewusst gewechselt,
   weil .NET 8 am 10.11.2026 aus dem Support fällt. Nicht zurück auf 8 wechseln.
 - **WPF** (nicht WinUI 3), MVVM, Dependency Injection, EventAggregator
-- **UI-Komponenten**: MaterialDesignInXamlToolkit 5.4.0 und LiveCharts2 2.0.5,
+- **UI-Komponenten**: MaterialDesignInXamlToolkit 5.4.0 und LiveCharts2 2.2.0,
   beide kostenlos. DevExpress/Telerik sind im Zielbild vorgesehen, aber bewusst
   noch nicht eingebunden (Lizenzkosten). Ein späterer Wechsel betrifft nur die
   Views, nicht die ViewModels.
