@@ -16,7 +16,10 @@ public static class KontrolleingriffUebergaenge
     private static readonly IReadOnlyDictionary<KontrolleingriffAktion, IReadOnlySet<KontrolleingriffStatus>> ErlaubteAusgangsstatus =
         new Dictionary<KontrolleingriffAktion, IReadOnlySet<KontrolleingriffStatus>>
         {
-            [KontrolleingriffAktion.Fremdfreigabe] = Menge(KontrolleingriffStatus.Angefordert),
+            [KontrolleingriffAktion.Fremdfreigabe] = Menge(
+                KontrolleingriffStatus.Angefordert,
+                KontrolleingriffStatus.ZeugeAngefragt,
+                KontrolleingriffStatus.ZeugeBestaetigt),
             [KontrolleingriffAktion.Selbstfreigabe] = Menge(KontrolleingriffStatus.ZeugeBestaetigt),
             [KontrolleingriffAktion.Ablehnen] = Menge(
                 KontrolleingriffStatus.Angefordert,

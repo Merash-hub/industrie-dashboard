@@ -19,7 +19,7 @@ public sealed class StatusuebergangTests : IDisposable
     private static readonly IReadOnlyDictionary<KontrolleingriffAktion, KontrolleingriffStatus[]> Erlaubt =
         new Dictionary<KontrolleingriffAktion, KontrolleingriffStatus[]>
         {
-            [KontrolleingriffAktion.Fremdfreigabe] = new[] { KontrolleingriffStatus.Angefordert },
+            [KontrolleingriffAktion.Fremdfreigabe] = new[] { KontrolleingriffStatus.Angefordert, KontrolleingriffStatus.ZeugeAngefragt, KontrolleingriffStatus.ZeugeBestaetigt },
             [KontrolleingriffAktion.Selbstfreigabe] = new[] { KontrolleingriffStatus.ZeugeBestaetigt },
             [KontrolleingriffAktion.Ablehnen] = new[] { KontrolleingriffStatus.Angefordert, KontrolleingriffStatus.ZeugeAngefragt, KontrolleingriffStatus.ZeugeBestaetigt },
             [KontrolleingriffAktion.Zurueckziehen] = new[] { KontrolleingriffStatus.Angefordert, KontrolleingriffStatus.ZeugeAngefragt },
@@ -152,17 +152,69 @@ public sealed class StatusuebergangTests : IDisposable
     }
 
     [Fact]
-    public async Task Fremdfreigabe_WaehrendZeugenpfad_WirdVerweigert()
+    public async Task Fremdfreigabe_WaehrendZeugeAngefragt_GibtFreiUndVermerktErledigtenZeugenpfad()
     {
-        // Abweichung vom bisherigen Verhalten (Auftrag B, Positivliste): Früher
-        // durfte eine andere Instandhaltung auch im Status ZeugeAngefragt freigeben.
+        // Schichtübergabe: Die nächste Schicht gibt frei, bevor der Zeuge bestätigt hat.
         var dienst = _umgebung.KontrolleingriffService;
         _umgebung.AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
         var anforderung = await dienst.AnfordernAsync(1, "Alleinbesetzung");
         await dienst.FreigabeMitZeugeAnfordernAsync(anforderung.Id, "Alleinbesetzung");
 
         _umgebung.AlsBenutzer(Instandhaltung2, Rolle.Instandhaltung);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => dienst.FreigebenAsync(anforderung.Id));
+        var ergebnis = await dienst.FreigebenAsync(anforderung.Id);
+
+        Assert.Equal(KontrolleingriffStatus.Freigegeben, ergebnis.Status);
+        Assert.Equal(Instandhaltung2.Kennung.Wert, ergebnis.FreigegebenVonKennung);
+        var audit = await _umgebung.AuditEintraegeAsync();
+        Assert.Contains(audit, e => e.Kategorie == AuditKategorie.Kontrolleingriff
+            && e.BenutzerKennung == Instandhaltung2.Kennung.Wert
+            && e.AlterWert == nameof(KontrolleingriffStatus.ZeugeAngefragt)
+            && e.NeuerWert!.Contains("Zeugenpfad damit erledigt"));
+    }
+
+    [Fact]
+    public async Task Fremdfreigabe_WaehrendZeugeBestaetigt_GibtFreiDurchAnderePerson()
+    {
+        var dienst = _umgebung.KontrolleingriffService;
+        _umgebung.AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
+        var anforderung = await dienst.AnfordernAsync(1, "Alleinbesetzung");
+        await dienst.FreigabeMitZeugeAnfordernAsync(anforderung.Id, "Alleinbesetzung");
+        _umgebung.AlsBenutzer(Schichtleitung1, Rolle.Schichtleitung);
+        await dienst.AlsZeugeBestaetigenAsync(anforderung.Id);
+
+        _umgebung.AlsBenutzer(Instandhaltung2, Rolle.Instandhaltung);
+        var ergebnis = await dienst.FreigebenAsync(anforderung.Id);
+
+        Assert.Equal(KontrolleingriffStatus.Freigegeben, ergebnis.Status);
+        Assert.Equal(Instandhaltung2.Kennung.Wert, ergebnis.FreigegebenVonKennung);
+        var audit = await _umgebung.AuditEintraegeAsync();
+        Assert.Contains(audit, e => e.Kategorie == AuditKategorie.Kontrolleingriff
+            && e.BenutzerKennung == Instandhaltung2.Kennung.Wert
+            && e.AlterWert == nameof(KontrolleingriffStatus.ZeugeBestaetigt));
+        // Keine Zeugenpfad-Freigabe: Freigegeben hat eine andere Person.
+        Assert.DoesNotContain(audit, e => e.Kategorie == AuditKategorie.FreigabeMitZeuge);
+    }
+
+    [Fact]
+    public async Task Zeugenbestaetigung_NachFremdfreigabe_WirdVerweigertMitAudit()
+    {
+        var dienst = _umgebung.KontrolleingriffService;
+        _umgebung.AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
+        var anforderung = await dienst.AnfordernAsync(1, "Alleinbesetzung");
+        await dienst.FreigabeMitZeugeAnfordernAsync(anforderung.Id, "Alleinbesetzung");
+        _umgebung.AlsBenutzer(Instandhaltung2, Rolle.Instandhaltung);
+        await dienst.FreigebenAsync(anforderung.Id);
+
+        _umgebung.AlsBenutzer(Schichtleitung1, Rolle.Schichtleitung);
+        var fehler = await Assert.ThrowsAsync<InvalidOperationException>(() => dienst.AlsZeugeBestaetigenAsync(anforderung.Id));
+
+        Assert.Contains("bereits durch eine andere Person freigegeben", fehler.Message);
+        var nachher = await _umgebung.StatusAsync(anforderung.Id);
+        Assert.Equal(KontrolleingriffStatus.Freigegeben, nachher);
+        var audit = await _umgebung.AuditEintraegeAsync();
+        Assert.Contains(audit, e => e.Kategorie == AuditKategorie.ZugriffVerweigert
+            && e.BenutzerKennung == Schichtleitung1.Kennung.Wert
+            && e.Aktion == "Als Zeuge bestätigt");
     }
 
     private Func<Task> Als(IndustrieDashboard.Core.Models.Benutzer benutzer, Rolle rolle, Func<Task> aktion) => () =>

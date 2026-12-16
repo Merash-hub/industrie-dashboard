@@ -47,20 +47,23 @@ public sealed class DashboardViewModelTests
     }
 
     [Fact]
-    public async Task InitialisierenAsync_BedienerOhneAuswertungsrecht_LiestKeinenVerlaufUndZeigtHinweis()
+    public async Task InitialisierenAsync_BedienerOhneAuswertungsrecht_SiehtLiveKurve()
     {
+        // Die Live-Kurve braucht nur MaschinenAnsehen; AuswertungAnsehen
+        // (hat der Bediener nicht) ist für echte Auswertungen reserviert.
         var anzeigeDienst = new FakeAnzeigeDienst();
         var benutzerKontext = new TestBenutzerKontext();
         benutzerKontext.Setzen(Testperson, Rolle.Bediener);
+        Assert.False(benutzerKontext.HatBerechtigung(Berechtigung.AuswertungAnsehen));
 
         var viewModel = NeuesViewModel(anzeigeDienst, benutzerKontext);
         await viewModel.InitialisierenAsync();
 
         Assert.Equal(1, anzeigeDienst.MaschinenAbrufe);
-        Assert.Equal(0, anzeigeDienst.VerlaufAbrufe);
-        Assert.False(viewModel.DarfAuswertungSehen);
-        Assert.True(viewModel.KeineAuswertungsBerechtigung);
-        Assert.Empty(WerteDerErstenSerie(viewModel));
+        Assert.Equal(1, anzeigeDienst.VerlaufAbrufe);
+        Assert.True(viewModel.DarfLiveVerlaufSehen);
+        Assert.False(viewModel.KeinLiveVerlaufRecht);
+        Assert.Contains(42.0, WerteDerErstenSerie(viewModel));
     }
 
     [Fact]

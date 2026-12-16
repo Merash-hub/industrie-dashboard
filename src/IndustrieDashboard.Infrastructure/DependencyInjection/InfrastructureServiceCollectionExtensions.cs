@@ -48,7 +48,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IVerlaufsDienst, MaschinenVerlaufsDienst>();
 
         // Gesicherter Lesezugang der Module (Leserechte MaschinenAnsehen /
-        // AuswertungAnsehen); die Überwachung oben läuft unabhängig davon weiter.
+        // AuswertungAnsehen ist für spätere echte Auswertungen reserviert); die Überwachung oben läuft unabhängig davon weiter.
         services.AddSingleton<IMaschinenAnzeigeDienst, MaschinenAnzeigeDienst>();
 
         return services;

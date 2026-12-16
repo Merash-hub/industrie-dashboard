@@ -54,11 +54,11 @@ public sealed class LeseschutzUndHaertungTests : IDisposable
     [Fact]
     public async Task VerweigerterLesezugriff_AndererBereichOderAndererBenutzer_WirdEigensProtokolliert()
     {
-        _umgebung.AlsBenutzer(Bediener1, Rolle.Bediener);
+        _umgebung.AlsBenutzer(Bediener1); // ohne Rolle: weder Audit-Log noch Maschinendaten
         await Assert.ThrowsAsync<NichtBerechtigtException>(() => _umgebung.AuditLogLeser.GetEintraegeAsync(10));
         await Assert.ThrowsAsync<NichtBerechtigtException>(() => _umgebung.AnzeigeDienst.GetAuslastungsVerlaufAsync());
 
-        _umgebung.AlsBenutzer(Administration1, Rolle.Administration);
+        _umgebung.AlsBenutzer(Administration1); // anderer Benutzer, ebenfalls ohne Rolle
         await Assert.ThrowsAsync<NichtBerechtigtException>(() => _umgebung.AnzeigeDienst.GetAuslastungsVerlaufAsync());
 
         var audit = await _umgebung.AuditEintraegeAsync();
@@ -178,15 +178,17 @@ public sealed class LeseschutzUndHaertungTests : IDisposable
     }
 
     [Fact]
-    public async Task AnzeigeDienst_VerlaufAktualisiert_NurMitAuswertungAnsehen()
+    public async Task AnzeigeDienst_VerlaufAktualisiert_NurMitMaschinenAnsehen()
     {
+        // Live-Kurve braucht nur MaschinenAnsehen (AuswertungAnsehen ist für
+        // echte Auswertungen reserviert): Bediener bekommt sie, ohne Rolle nicht.
         var empfangen = 0;
         _umgebung.AnzeigeDienst.VerlaufAktualisiert += (_, _) => empfangen++;
 
-        _umgebung.AlsBenutzer(Bediener1, Rolle.Bediener);
+        _umgebung.AlsBenutzer(Bediener1);
         _umgebung.VerlaufsDienst.Ausloesen();
 
-        _umgebung.AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
+        _umgebung.AlsBenutzer(Bediener1, Rolle.Bediener);
         _umgebung.VerlaufsDienst.Ausloesen();
 
         Assert.Equal(1, empfangen);

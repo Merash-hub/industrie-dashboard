@@ -67,11 +67,11 @@
             <materialDesign:Card Grid.Column="0" Padding="16">
                 <StackPanel>
                     <TextBlock Text="Ø Auslastung – Live-Verlauf" FontWeight="Medium" Margin="0,0,0,8" />
-                    <TextBlock Text="Keine Berechtigung für Auswertungen (Verlauf, Mittelwerte)."
+                    <TextBlock Text="Keine Berechtigung, Maschinendaten anzusehen."
                                FontStyle="Italic" Opacity="0.6"
-                               Visibility="{Binding KeineAuswertungsBerechtigung, Converter={StaticResource BoolZuSichtbarkeit}}" />
+                               Visibility="{Binding KeinLiveVerlaufRecht, Converter={StaticResource BoolZuSichtbarkeit}}" />
                     <lvc:CartesianChart Series="{Binding AuslastungsSerien}" Height="280"
-                                        Visibility="{Binding DarfAuswertungSehen, Converter={StaticResource BoolZuSichtbarkeit}}" />
+                                        Visibility="{Binding DarfLiveVerlaufSehen, Converter={StaticResource BoolZuSichtbarkeit}}" />
                 </StackPanel>
             </materialDesign:Card>
 

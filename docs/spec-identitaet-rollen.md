@@ -159,7 +159,7 @@ selbst an, gibt eine **andere** Person der Instandhaltung frei.
 
 | Aktion | erlaubt aus Status |
 |---|---|
-| Freigeben durch andere Person | `Angefordert` |
+| Freigeben durch andere Person | `Angefordert`, `ZeugeAngefragt`, `ZeugeBestaetigt` |
 | Freigeben durch die anfordernde Person selbst (Zeugenpfad) | `ZeugeBestaetigt` |
 | Ablehnen | `Angefordert`, `ZeugeAngefragt`, `ZeugeBestaetigt` |
 | Zurückziehen (nur eigene) | `Angefordert`, `ZeugeAngefragt` |
@@ -167,6 +167,12 @@ selbst an, gibt eine **andere** Person der Instandhaltung frei.
 | Als Zeuge bestätigen | `ZeugeAngefragt` |
 
 `Freigegeben`, `Abgelehnt`, `Zurueckgezogen` und `Ausgefuehrt` sind Endzustände.
+
+Fremdfreigabe während des Zeugenpfads (Entscheidung Steven): Eine andere Person der Instandhaltung
+darf auch in `ZeugeAngefragt` und `ZeugeBestaetigt` freigeben, z. B. bei Schichtübergabe gibt die
+nächste Schicht frei. Damit ist der Zeugenpfad erledigt (Audit-Vermerk). Eine spätere
+Zeugenbestätigung wird verweigert und als `ZugriffVerweigert` protokolliert. Die Selbstfreigabe
+bleibt nur aus `ZeugeBestaetigt` möglich.
 
 **Zeugenpfad (Alleinbesetzung, Entscheidung Steven).** Ist die anfordernde Person der Instandhaltung
 die einzige anwesende, darf sie ihre eigene Anforderung freigeben, **wenn** ein Zeuge bestätigt.
@@ -274,8 +280,9 @@ dieselbe Abstraktion lösbar, sobald der Anbieter wählbar ist.
   Beim Benutzerwechsel im Prototyp wird neu bewertet. Konnten Rollengruppen wegen eines Fehlers nicht
   aufgelöst werden, zeigt die Kopfzeile das deutlich und getrennt vom Fall "keine Rolle".
 - Die Dienste prüfen auch das Lesen selbst: Audit-Log nur mit `AuditLogLesen`, Anforderungen nur mit
-  einem Kontrolleingriff-Recht, Maschinendaten nur mit `MaschinenAnsehen`, Verlauf und Mittelwerte nur
-  mit `AuswertungAnsehen`. Verweigerungen gehen ins Audit, je Benutzer und Bereich höchstens einmal
+  einem Kontrolleingriff-Recht, Maschinendaten und Live-Kurve nur mit `MaschinenAnsehen`.
+  `AuswertungAnsehen` ist für echte Auswertungen reserviert (D5, noch nicht gebaut; die Prüfung ist an
+  `IMaschinenAnzeigeDienst` beschrieben). Verweigerungen gehen ins Audit, je Benutzer und Bereich höchstens einmal
   pro Minute (kein Fluten bei regelmäßiger Aktualisierung).
 
 ### A11. Tests (xUnit, plattformneutral wo möglich)

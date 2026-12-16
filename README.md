@@ -164,8 +164,8 @@ Das war's – Navigation und DI-Wiring übernimmt die Shell automatisch.
   anfordernde/freigebende.
 - **Leserechte:** Die Navigation zeigt nur Module, für die der Benutzer ein
   Recht hat; ohne Rolle erscheint nur ein Hinweis. Die Dienste prüfen das
-  Lesen zusätzlich selbst (Audit-Log, Anforderungen, Maschinendaten,
-  Auswertungen) und protokollieren Verweigerungen.
+  Lesen zusätzlich selbst (Audit-Log, Anforderungen, Maschinendaten inkl.
+  Live-Kurve) und protokollieren Verweigerungen.
 
 ## Noch offen (nächste Ausbauschritte)
 

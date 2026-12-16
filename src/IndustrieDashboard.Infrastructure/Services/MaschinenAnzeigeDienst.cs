@@ -5,7 +5,7 @@ using IndustrieDashboard.Core.Models;
 namespace IndustrieDashboard.Infrastructure.Services;
 
 /// <summary>
-/// Gesicherter Lesezugang der Module zu Maschinendaten und Auswertungen (siehe
+/// Gesicherter Lesezugang der Module zu Maschinendaten und Live-Verlauf (siehe
 /// <see cref="IMaschinenAnzeigeDienst"/>). Die Überwachung läuft unabhängig
 /// davon anwendungsweit weiter; geprüft wird beim Lesen für die Anzeige.
 /// Singleton: abonniert die Quellen einmal und gibt Ereignisse nur weiter,
@@ -50,7 +50,7 @@ public sealed class MaschinenAnzeigeDienst : IMaschinenAnzeigeDienst, IDisposabl
 
     public async Task<IReadOnlyList<Anzeigepunkt>> GetAuslastungsVerlaufAsync(CancellationToken ct = default)
     {
-        await _lesezugriffPruefer.PruefeAsync("Auswertung", ct, Berechtigung.AuswertungAnsehen);
+        await _lesezugriffPruefer.PruefeAsync("Maschinendaten", ct, Berechtigung.MaschinenAnsehen);
         return _verlaufsDienst.Momentaufnahme;
     }
 
@@ -64,7 +64,7 @@ public sealed class MaschinenAnzeigeDienst : IMaschinenAnzeigeDienst, IDisposabl
 
     private void OnVerlaufAktualisiert(object? sender, EventArgs e)
     {
-        if (_benutzerKontext.HatBerechtigung(Berechtigung.AuswertungAnsehen))
+        if (_benutzerKontext.HatBerechtigung(Berechtigung.MaschinenAnsehen))
         {
             VerlaufAktualisiert?.Invoke(this, e);
         }

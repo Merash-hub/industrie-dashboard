@@ -23,7 +23,10 @@ public interface IKontrolleingriffService
     /// (Instandhaltung). Im Zeugenpfad schließt dieselbe Methode auch die
     /// Selbstfreigabe der anfordernden Person ab, sofern zuvor
     /// <see cref="AlsZeugeBestaetigenAsync"/> erfolgreich war und die
-    /// Bestätigung noch nicht abgelaufen ist.
+    /// Bestätigung noch nicht abgelaufen ist. Eine andere Person der
+    /// Instandhaltung darf auch während des Zeugenpfads freigeben (Status
+    /// ZeugeAngefragt/ZeugeBestaetigt, z. B. bei Schichtübergabe); der
+    /// Zeugenpfad ist damit erledigt.
     /// </summary>
     Task<KontrolleingriffAnforderung> FreigebenAsync(int anforderungId, CancellationToken ct = default);
 
@@ -54,6 +57,8 @@ public interface IKontrolleingriffService
     /// Zeugenpfad, zweiter Schritt: Bestätigung durch eine andere Person als
     /// die anfordernde/freigebende, mit der Berechtigung
     /// <see cref="Enums.Berechtigung.KontrolleingriffAlsZeugeBestaetigen"/> (Schichtleitung).
+    /// Nur im Status ZeugeAngefragt; nach einer Fremdfreigabe wird die
+    /// Bestätigung verweigert (mit Audit-Eintrag).
     /// </summary>
     Task<KontrolleingriffAnforderung> AlsZeugeBestaetigenAsync(int anforderungId, CancellationToken ct = default);
 

@@ -11,6 +11,8 @@ namespace IndustrieDashboard.Core.Interfaces;
 /// Bewusst minimal gehalten für Teil B (nur "den nächsten Punkt liefern");
 /// die volle Auswertungsschnittstelle aus Teil D5 (<c>HoleAggregateSeit</c>,
 /// <c>HoleVerlauf</c> je Maschine/Metrik/Zeitraum) ist erst für Stufe 4 geplant.
+/// Wird sie für Module geöffnet, prüft der Dienst davor <c>AuswertungAnsehen</c>
+/// (siehe <see cref="IMaschinenAnzeigeDienst"/>).
 /// </summary>
 public interface IAuswertungsQuelle
 {

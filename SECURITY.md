@@ -66,8 +66,9 @@ in einem organisatorischen Freigabeprozess, keine Sicherheitsfunktion und kein N
   steht je Rolle im Anmelde-Audit, so ist eine umgeleitete Konfiguration nachvollziehbar.
 - **Leserechte:** Auch das Lesen prüft jeder Dienst selbst: Audit-Log nur mit `AuditLogLesen`
   (Schichtleitung, Administration), Kontrolleingriff-Anforderungen nur mit einem
-  Kontrolleingriff-Recht, Maschinendaten nur mit `MaschinenAnsehen`, Auswertungen nur mit
-  `AuswertungAnsehen`. Die Navigation zeigt nur erlaubte Module.
+  Kontrolleingriff-Recht, Maschinendaten und Live-Kurve nur mit `MaschinenAnsehen`.
+  `AuswertungAnsehen` ist für spätere echte Auswertungen (Schichtberichte, Mittelwerte, Export)
+  reserviert. Die Navigation zeigt nur erlaubte Module.
 - **Vier-Augen-Prinzip:** Kontrolleingriffe müssen von einer anderen Person freigegeben werden.
   Verglichen wird die stabile Benutzerkennung (Windows: SID), nie der Anzeigename. Bei
   Alleinbesetzung der Instandhaltung gibt es einen Zeugenpfad mit Pflichtgrund.

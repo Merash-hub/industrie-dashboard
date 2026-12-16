@@ -145,7 +145,7 @@ public class KontrolleingriffService : IKontrolleingriffService
 
             var hinweis = istSelbstfreigabe
                 ? "Selbstfreigabe ist nur im Status 'ZeugeBestaetigt' möglich."
-                : "Freigabe durch eine andere Person ist nur im Status 'Angefordert' möglich; im Zeugenpfad schließt die anfordernde Person die Freigabe selbst ab.";
+                : "Die Anforderung ist bereits abgeschlossen.";
             throw await VerweigereAsync(db, aktion, zielobjekt,
                 $"Anforderung #{anforderungId} kann im Status {anforderung.Status} nicht freigegeben werden. {hinweis}",
                 grund => new InvalidOperationException(grund), ct);
@@ -187,6 +187,11 @@ public class KontrolleingriffService : IKontrolleingriffService
         }
         else
         {
+            // Fremdfreigabe ist auch während des Zeugenpfads zulässig (z. B. die
+            // nächste Schicht gibt frei). Der Zeugenpfad ist damit erledigt; eine
+            // spätere Zeugenbestätigung wird verweigert (Status ist dann Endzustand).
+            var erledigtZeugenpfad = vorherigerStatus is KontrolleingriffStatus.ZeugeAngefragt
+                or KontrolleingriffStatus.ZeugeBestaetigt;
             db.AuditLogEintraege.Add(new AuditLogEintrag
             {
                 Zeitstempel = jetzt,
@@ -196,7 +201,9 @@ public class KontrolleingriffService : IKontrolleingriffService
                 Aktion = aktion,
                 Zielobjekt = zielobjekt,
                 AlterWert = vorherigerStatus.ToString(),
-                NeuerWert = "Freigegeben",
+                NeuerWert = erledigtZeugenpfad
+                    ? "Freigegeben durch andere Person; Zeugenpfad damit erledigt"
+                    : "Freigegeben",
                 GegengezeichnetVon = aktueller.Anzeigename
             });
         }
@@ -390,8 +397,11 @@ public class KontrolleingriffService : IKontrolleingriffService
 
         if (!KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.AlsZeugeBestaetigen, anforderung.Status))
         {
+            var zusatz = anforderung.Status == KontrolleingriffStatus.Freigegeben
+                ? " Die Anforderung wurde bereits durch eine andere Person freigegeben; eine Zeugenbestätigung ist nicht mehr nötig."
+                : string.Empty;
             throw await VerweigereAsync(db, aktion, zielobjekt,
-                $"Keine offene Zeugenanfrage (aktueller Status: {anforderung.Status}).",
+                $"Keine offene Zeugenanfrage (aktueller Status: {anforderung.Status}).{zusatz}",
                 grund => new InvalidOperationException(grund), ct);
         }
 

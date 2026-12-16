@@ -106,7 +106,7 @@ public sealed class RechteMatrixTests : IDisposable
                 u => u.AnzeigeDienst.GetMaschinenAsync()),
 
             ["IMaschinenAnzeigeDienst.GetAuslastungsVerlaufAsync"] = (
-                new[] { Berechtigung.AuswertungAnsehen },
+                new[] { Berechtigung.MaschinenAnsehen },
                 u => u.AnzeigeDienst.GetAuslastungsVerlaufAsync()),
         };
 

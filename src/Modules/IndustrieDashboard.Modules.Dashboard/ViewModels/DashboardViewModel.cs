@@ -12,8 +12,8 @@ namespace IndustrieDashboard.Modules.Dashboard.ViewModels;
 /// <summary>
 /// ViewModel der Dashboard-Startseite. Zeigt den aktuellen Zustand aller
 /// Maschinen als Kacheln (braucht <see cref="Berechtigung.MaschinenAnsehen"/>),
-/// den Verlauf der Durchschnittsauslastung (eine Auswertung, braucht
-/// <see cref="Berechtigung.AuswertungAnsehen"/>) und bietet "Stopp anfordern"
+/// die Live-Kurve der Durchschnittsauslastung (ebenfalls
+/// <see cref="Berechtigung.MaschinenAnsehen"/>) und bietet "Stopp anfordern"
 /// als Kontrolleingriff nach dem Vier-Augen-Prinzip.
 ///
 /// Liest ausschließlich über <see cref="IMaschinenAnzeigeDienst"/>, der die
@@ -88,10 +88,10 @@ public class DashboardViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _statusMeldung, value);
     }
 
-    /// <summary>Verlauf/Mittelwerte sind eine Auswertung: nur mit <see cref="Berechtigung.AuswertungAnsehen"/>.</summary>
-    public bool DarfAuswertungSehen => _benutzerKontext.HatBerechtigung(Berechtigung.AuswertungAnsehen);
+    /// <summary>Die Live-Kurve sind Maschinendaten: nur mit <see cref="Berechtigung.MaschinenAnsehen"/> (AuswertungAnsehen ist für echte Auswertungen reserviert).</summary>
+    public bool DarfLiveVerlaufSehen => _benutzerKontext.HatBerechtigung(Berechtigung.MaschinenAnsehen);
 
-    public bool KeineAuswertungsBerechtigung => !DarfAuswertungSehen;
+    public bool KeinLiveVerlaufRecht => !DarfLiveVerlaufSehen;
 
     public bool DarfKontrolleingriffAnfordern => _benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffAnfordern);
 
@@ -187,7 +187,7 @@ public class DashboardViewModel : ViewModelBase, IDisposable
 
     private async Task AktualisiereVerlaufAsync()
     {
-        if (!DarfAuswertungSehen)
+        if (!DarfLiveVerlaufSehen)
         {
             _auslastungsVerlauf.Clear();
             return;
@@ -205,8 +205,8 @@ public class DashboardViewModel : ViewModelBase, IDisposable
     {
         OnPropertyChanged(nameof(DarfKontrolleingriffAnfordern));
         OnPropertyChanged(nameof(StoppAnfordernHinweis));
-        OnPropertyChanged(nameof(DarfAuswertungSehen));
-        OnPropertyChanged(nameof(KeineAuswertungsBerechtigung));
+        OnPropertyChanged(nameof(DarfLiveVerlaufSehen));
+        OnPropertyChanged(nameof(KeinLiveVerlaufRecht));
         StoppAnfordernCommand.RaiseCanExecuteChanged();
 
         try

@@ -17,16 +17,18 @@ ergänzen. Beim Abschluss eines Meilensteins den Block mit Version und Datum ver
 #### Sicherheit
 - Leserechte werden jetzt im Dienst erzwungen (vorher nur in der Matrix, nirgends geprüft):
   Audit-Log nur mit `AuditLogLesen`, Kontrolleingriff-Anforderungen nur mit einem
-  Kontrolleingriff-Recht, Maschinendaten nur mit `MaschinenAnsehen`, Verlauf/Mittelwerte nur mit
-  `AuswertungAnsehen`. Verweigerungen gehen ins Audit, höchstens einmal pro Minute je Benutzer
-  und Bereich. Neu: `IAuditLogSchreiber` (ohne Rechteprüfung) und `IAuditLogLeser` (mit Prüfung)
+  Kontrolleingriff-Recht, Maschinendaten und Live-Kurve nur mit `MaschinenAnsehen`.
+  `AuswertungAnsehen` ist für spätere echte Auswertungen reserviert. Verweigerungen gehen ins
+  Audit, höchstens einmal pro Minute je Benutzer und Bereich. Neu: `IAuditLogSchreiber` (ohne
+  Rechteprüfung) und `IAuditLogLeser` (mit Prüfung)
   statt `IAuditLogService`; `IMaschinenAnzeigeDienst` als gesicherter Lesezugang der Module.
 - Navigation zeigt nur erlaubte Module (`IAppModule.AnzeigeBerechtigungen`); ohne Rolle nur ein
   Hinweis, keine Fachdaten. Beim Benutzerwechsel im Prototyp wird neu bewertet und, wenn nötig,
   weg navigiert. Audit-Trail im Modul Kontrolleingriffe nur mit `AuditLogLesen`.
-- Statusübergänge als Positivliste (`KontrolleingriffUebergaenge`). Abweichungen vom bisherigen
-  Verhalten: Freigabe durch eine andere Person nur noch aus `Angefordert` (vorher auch während
-  des Zeugenpfads); `Ausgefuehrt` ist jetzt sicher ein Endzustand (vorher nicht ausgeschlossen).
+- Statusübergänge als Positivliste (`KontrolleingriffUebergaenge`). `Ausgefuehrt` ist jetzt sicher
+  ein Endzustand (vorher nicht ausgeschlossen). Freigabe durch eine andere Person bleibt aus
+  `Angefordert`, `ZeugeAngefragt` und `ZeugeBestaetigt` möglich (Schichtübergabe); danach wird
+  eine Zeugenbestätigung verweigert und protokolliert. Selbstfreigabe nur aus `ZeugeBestaetigt`.
 - Zuerst Berechtigung, dann Eingaben prüfen (auch die Textlänge beim Anfordern). Begründung beim
   Ablehnen jetzt ebenfalls auf 500 Zeichen begrenzt. `maxAnzahl` beim Lesen 1..500, sonst
   `ArgumentOutOfRangeException`.
@@ -39,8 +41,7 @@ ergänzen. Beim Abschluss eines Meilensteins den Block mit Version und Datum ver
 #### Geändert
 - Dashboard: Knopf „Not-Stopp anfordern" heißt jetzt „Stopp anfordern", mit Hinweis „Kein
   Not-Halt. Not-Halt nur an der Maschine." (Fund aus Stevens Praxistest). Verhalten sonst gleich.
-- Dashboard: Der Auslastungsverlauf ist eine Auswertung und erscheint nur mit `AuswertungAnsehen`
-  (Schichtleitung, Instandhaltung); sonst ein Hinweis.
+- Dashboard: Die Live-Kurve braucht nur `MaschinenAnsehen` und ist damit für alle Rollen sichtbar.
 - Zeugenpfad sprachlich korrigiert: zwei beteiligte Personen, nicht drei (Spezifikation A6, Code,
   Meldungen, README). Verhalten unverändert.
 - Uhr im Kontrolleingriff-Dienst über `TimeProvider` (im Test steuerbar).

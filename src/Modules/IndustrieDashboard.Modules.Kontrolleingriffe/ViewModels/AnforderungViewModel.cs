@@ -154,11 +154,6 @@ public class AnforderungViewModel : ViewModelBase
             return "Freigabe durch andere Person nötig (bei Alleinbesetzung: 'Freigabe mit Zeuge').";
         }
 
-        if (!istEigene && Status != KontrolleingriffStatus.Angefordert)
-        {
-            return "Im Zeugenpfad schließt die anfordernde Person die Freigabe selbst ab.";
-        }
-
         return string.Empty;
     }
 }
