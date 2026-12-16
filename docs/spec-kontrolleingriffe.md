@@ -178,7 +178,7 @@ Erst erfüllt, wenn alles davon zutrifft:
 
 - `dotnet build` ohne Fehler, `dotnet test` ohne fehlgeschlagene Tests
 - Die Anwendung startet, "Kontrolleingriffe" zeigt die neue Oberfläche
-- Im Dashboard eine Maschine wählen, "Not-Stopp anfordern", dann zu
+- Im Dashboard eine Maschine wählen, "Stopp anfordern" (früher "Not-Stopp anfordern"; umbenannt, weil ein Not-Halt nie auf eine Freigabe wartet), dann zu
   Kontrolleingriffe wechseln: Die Anforderung steht dort, ohne Aktualisieren
 - "Freigeben" ist deaktiviert, solange derselbe Benutzer angemeldet ist, und der
   Tooltip erklärt den Grund

@@ -48,9 +48,10 @@ Abhängigkeitsrichtung: `App` → `Modules.*` → `Shared` + `Core`; `Infrastruc
 src/
   IndustrieDashboard.Core            Domänenmodelle + Interfaces, keine Abhängigkeiten
   IndustrieDashboard.Shared          ViewModelBase, RelayCommand, EventAggregator, IAppModule
-  IndustrieDashboard.Infrastructure  EF Core/SQLite, AuditLogService, KontrolleingriffService,
-                                     SimulierteMaschinenDatenQuelle, Anzeigeverlauf (Teil B),
-                                     PrototypBenutzerKontext
+  IndustrieDashboard.Infrastructure  EF Core/SQLite, AuditLogSchreiber/AuditLogLeser,
+                                     LesezugriffPruefer, KontrolleingriffService,
+                                     MaschinenAnzeigeDienst, SimulierteMaschinenDatenQuelle,
+                                     Anzeigeverlauf (Teil B), PrototypBenutzerKontext
   IndustrieDashboard.Identity.Windows  WindowsBenutzerKontext, Gruppenauflösung (net10.0-windows,
                                      eigenes Projekt, damit Infrastructure plattformneutral bleibt)
   Modules/                           Dashboard + Kontrolleingriffe funktionsfähig,
@@ -63,19 +64,29 @@ Wichtiges Prinzip: Module kennen nur Interfaces aus `Core`, nie konkrete
 Infrastruktur. `SimulierteMaschinenDatenQuelle` ist absichtlich die einzige
 Stelle, die später durch echte OPC-UA-/MQTT-Clients ersetzt wird.
 
-Neues Modul: `IAppModule` implementieren und in `App.xaml.cs` in die Liste
-`_alleModule` eintragen. Die Shell braucht dafür keine Änderung.
+Neues Modul: `IAppModule` implementieren (inkl. `AnzeigeBerechtigungen`:
+mindestens eine davon braucht der Benutzer, leer = nie sichtbar) und in
+`App.xaml.cs` in die Liste `_alleModule` eintragen. Die Shell braucht dafür
+keine Änderung. Module lesen Maschinendaten/Auswertungen nur über
+`IMaschinenAnzeigeDienst`, nie direkt über `IMaschinenDatenQuelle` oder
+`IVerlaufsDienst` (die laufen anwendungsweit ohne Rechteprüfung).
 
 ### Audit-Trail (Vier-Augen-Prinzip)
 
 `AuditLogEintrag` ist absichtlich unveränderlich: alle Felder außer `Id` sind
 `init`-only, `AppDbContext.SaveChanges(Async)` blockiert jeden Versuch, einen
 bestehenden Eintrag zu ändern oder zu löschen (`EntityState.Modified`/
-`Deleted` löst eine `InvalidOperationException` aus), und `IAuditLogService`
-bietet ausschließlich Anlegen (`ProtokolliereAsync`) und Lesen
-(`GetEintraegeAsync`) an, keine Update-/Delete-Methoden. Diese Eigenschaft ist
-für sicherheitsrelevante Aktionen (insbesondere Kontrolleingriffe) verbindlich
-und darf beim Erweitern nicht aufgeweicht werden.
+`Deleted` löst eine `InvalidOperationException` aus), und die Schnittstellen
+bieten ausschließlich Anlegen (`IAuditLogSchreiber.ProtokolliereAsync`) und
+Lesen (`IAuditLogLeser.GetEintraegeAsync`) an, keine Update-/Delete-Methoden.
+Diese Eigenschaft ist für sicherheitsrelevante Aktionen (insbesondere
+Kontrolleingriffe) verbindlich und darf beim Erweitern nicht aufgeweicht werden.
+
+Schreiben und Lesen sind bewusst getrennt: `IAuditLogSchreiber` hat **keine**
+Rechteprüfung und hängt nicht vom Benutzerkontext ab, weil die Anmeldung
+(`WindowsBenutzerKontext`, `PrototypBenutzerKontext`) schon protokolliert,
+bevor es einen Benutzerkontext gibt. `IAuditLogLeser` prüft `AuditLogLesen`.
+Nie `IBenutzerKontext` in den Schreiber injizieren (Abhängigkeitskreis).
 
 ### Identität und Rollen
 
@@ -116,9 +127,17 @@ Kurzfassung des aktuellen Stands (Teil A, Stufe 1 abgeschlossen):
 2. **Prüfung im Dienst, nicht nur in der Oberfläche.** Jeder Dienst
    (insbesondere `KontrolleingriffService`) prüft Berechtigung und Vier-
    Augen-Prinzip selbst und unabhängig von dem, was die UI anzeigt oder
-   deaktiviert. Berechtigung wird außerdem **vor** dem Laden einer
-   Anforderung per Id geprüft, damit niemand über Fehlermeldungen vorhandene
-   Anforderungsnummern erraten kann.
+   deaktiviert. Das gilt auch fürs **Lesen** (`LesezugriffPruefer`).
+   Reihenfolge: zuerst Berechtigung, dann Eingaben (Textlänge, `maxAnzahl`
+   1..500), dann Laden per Id, damit niemand über Fehlermeldungen vorhandene
+   Anforderungsnummern erraten kann. Statusübergänge nur laut Positivliste
+   `KontrolleingriffUebergaenge`.
+   **Regel: Jede neue öffentliche Dienstmethode braucht eine Rechteprüfung im
+   Dienst und einen Eintrag in der Rechte-Testmatrix**
+   (`tests/IndustrieDashboard.Tests/Sicherheit/RechteMatrixTests.cs`). Der Test
+   `JedeDienstmethode_HatEinenEintragInDerMatrix` schlägt sonst fehl; eine neue
+   Schnittstelle in `Core.Interfaces` muss dort als geschützt oder begründet
+   ausgenommen eingetragen werden.
 3. **Kennung statt Name.** Niemals einen Anzeigenamen für eine
    Sicherheitsentscheidung vergleichen (Regressionsgefahr: zwei Personen mit
    gleichem Namen, Umbenennung, Tippfehler). Vergleiche über
@@ -127,22 +146,34 @@ Kurzfassung des aktuellen Stands (Teil A, Stufe 1 abgeschlossen):
    `.Anzeigename` zu (einzige zulässige Ausnahme: die Auswahl in der
    Prototyp-Benutzerwechsel-Dropdown-Liste - das ist eine reine
    UI-Auswahl, keine Sicherheitsentscheidung).
-4. **Konfiguration verleiht keine Rechte.** `appsettings.json` kann nur
-   auswählen und benennen (welcher Anbieter, welche Gruppe heißt wie), nie
-   selbst eine Rolle vergeben - die Basisrolle kommt ausschließlich aus
-   echter Windows-Gruppenmitgliedschaft. Deshalb darf der
-   Installationsordner nur für Administratoren beschreibbar sein (siehe
-   unten).
+4. **Konfiguration vergibt keine Rolle direkt, kann sie aber umleiten.**
+   `appsettings.json` wählt aus und benennt (welcher Anbieter, welche Gruppe
+   gibt welche Rolle); die Rolle selbst kommt aus echter
+   Windows-Gruppenmitgliedschaft. Wer die Datei ändern darf, kann eine Rolle
+   aber auf eine andere Gruppe umleiten (nur zu breite Sammelgruppen sind
+   gesperrt). Deshalb darf der Installationsordner nur für Administratoren
+   beschreibbar sein (siehe unten). Gruppen qualifiziert eintragen
+   (`DOMÄNE\Gruppe` bzw. `RECHNER\Gruppe`); unqualifizierte Namen erzeugen eine
+   Warnung im Log. Die aufgelöste Gruppen-SID steht je Rolle im Anmelde-Audit.
 
 ### Betriebshinweis: Installationsordner
 
 `appsettings.json` neben der EXE enthält die Zuordnung Rolle → Windows-Gruppe
-(`Sicherheit:RollenGruppen`). Die Konfiguration kann nur auswählen und
-benennen, nie Rechte verleihen (die Rolle kommt ausschließlich aus echter
-Windows-Gruppenmitgliedschaft) - trotzdem darf der Installationsordner **nur
-für Administratoren beschreibbar** sein. Wer die Datei ändern kann, kann sonst
-z. B. `Instandhaltung` versehentlich oder absichtlich auf eine falsche Gruppe
+(`Sicherheit:RollenGruppen`). Die Rolle kommt aus echter
+Windows-Gruppenmitgliedschaft, aber die Datei legt fest, welche Gruppe
+zählt - deshalb darf der Installationsordner **nur für Administratoren
+beschreibbar** sein. Wer die Datei ändern kann, kann sonst z. B.
+`Instandhaltung` versehentlich oder absichtlich auf eine falsche Gruppe
 umbiegen. Normale Benutzer dürfen die Datei lesen, aber nicht schreiben.
+
+Bekannte Grenze des Prototyps: Die Datenbank liegt pro Windows-Benutzer unter
+`%LOCALAPPDATA%`; Vier-Augen über mehrere Windows-Konten geht erst mit dem
+geplanten gemeinsamen Server. Wer die Datei schreiben kann, kann den
+Audit-Schutz umgehen.
+
+Abgrenzung: Das Programm ist keine Sicherheitsfunktion der
+Maschinensicherheit. Im Dashboard heißt es „Stopp anfordern", nie
+„Not-Stopp"/„Not-Halt" (ein Not-Halt wartet nie auf eine Freigabe).
 
 ## CI und Lieferkette
 

@@ -322,7 +322,7 @@ public sealed class KontrolleingriffServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Zeugenpfad_VollstaendigerAblauf_GibtFreiUndAuditEnthaeltAlleDreiKennungen()
+    public async Task Zeugenpfad_VollstaendigerAblauf_GibtFreiUndAuditEnthaeltKennungenBeiderPersonen()
     {
         AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
         var anforderung = await _service.AnfordernAsync(1, "Alleinbesetzung");

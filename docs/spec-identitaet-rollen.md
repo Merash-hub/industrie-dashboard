@@ -154,6 +154,20 @@ Commit **vor** den Identitätsänderungen.
 Fordert also ein Bediener an, gibt eine Person der Instandhaltung frei. Fordert die Instandhaltung
 selbst an, gibt eine **andere** Person der Instandhaltung frei.
 
+**Erlaubte Statusübergänge (Positivliste, Auftrag B).** Was nicht in der Liste steht, ist verboten
+(`KontrolleingriffUebergaenge` in Core, gilt für Dienst und Oberfläche):
+
+| Aktion | erlaubt aus Status |
+|---|---|
+| Freigeben durch andere Person | `Angefordert` |
+| Freigeben durch die anfordernde Person selbst (Zeugenpfad) | `ZeugeBestaetigt` |
+| Ablehnen | `Angefordert`, `ZeugeAngefragt`, `ZeugeBestaetigt` |
+| Zurückziehen (nur eigene) | `Angefordert`, `ZeugeAngefragt` |
+| Freigabe mit Zeuge anfordern | `Angefordert` |
+| Als Zeuge bestätigen | `ZeugeAngefragt` |
+
+`Freigegeben`, `Abgelehnt`, `Zurueckgezogen` und `Ausgefuehrt` sind Endzustände.
+
 **Zeugenpfad (Alleinbesetzung, Entscheidung Steven).** Ist die anfordernde Person der Instandhaltung
 die einzige anwesende, darf sie ihre eigene Anforderung freigeben, **wenn** ein Zeuge bestätigt.
 Die Verantwortung bleibt bei der Instandhaltung; der Zeuge bezeugt nur und gibt nichts frei.
@@ -165,10 +179,12 @@ Die Verantwortung bleibt bei der Instandhaltung; der Zeuge bezeugt nur und gibt 
    unter ihrem eigenen Konto** und bestätigt. Status `ZeugeBestaetigt`. Die Bestätigung gilt nur für
    diesen einen Vorgang und läuft nach einer konfigurierbaren Zeit ab (Vorschlag 15 Minuten).
 3. Erst danach schließt die Instandhaltung die Freigabe ab. Status `Freigegeben`.
-4. Der Zeuge muss eine **dritte, andere Person** sein: Kennung des Zeugen ungleich Kennung des
-   Anfordernden/Freigebenden. Der Zeuge kann nicht in derselben Sitzung oder demselben Fenster
-   handeln (Prototyp: Benutzerwechsel genügt für den Test).
-5. Audit: Kategorie `FreigabeMitZeuge` mit allen drei Kennungen, Zeiten und Grund. Der Zeugenpfad ist
+4. Beteiligt sind **zwei** Personen: die Instandhaltung (anfordernd und freigebend) und der Zeuge
+   (Schichtleitung). Der Zeuge muss eine andere Person sein als die anfordernde/freigebende:
+   Kennung des Zeugen ungleich Kennung des Anfordernden/Freigebenden. Der Zeuge kann nicht in
+   derselben Sitzung oder demselben Fenster handeln (Prototyp: Benutzerwechsel genügt für den Test).
+5. Audit: Kategorie `FreigabeMitZeuge` mit den Kennungen beider Personen (in den Feldern
+   anfordernd, freigebend und Zeuge), Zeiten und Grund. Der Zeugenpfad ist
    in der Audit-Ansicht **als Ausnahme filterbar**, damit er später nachgeprüft werden kann.
 6. Der Zeugenpfad gilt **nur** für Anforderungen der Instandhaltung an sich selbst. Für alle anderen
    gilt der Normalfall.
@@ -220,8 +236,12 @@ Konfiguration `appsettings.json` (neben der EXE; enthält **keine Geheimnisse**)
 }
 ```
 
-Die Konfiguration kann nur **auswählen und benennen**, nie Rechte verleihen: Die Basisrolle kommt
-ausschließlich aus echter Gruppenmitgliedschaft in Windows.
+Die Konfiguration kann nur **auswählen und benennen**: Die Basisrolle kommt ausschließlich aus
+echter Gruppenmitgliedschaft in Windows. Sie legt aber fest, **welche** Gruppe eine Rolle gibt; wer
+die Datei ändern darf, kann eine Rolle also auf eine andere Gruppe umleiten (zu breite
+Sammelgruppen sind gesperrt). Deshalb: Programmordner schreibgeschützt, Gruppen qualifiziert
+eintragen (`DOMÄNE\Gruppe` bzw. `RECHNER\Gruppe`, sonst Warnung im Log), aufgelöste Gruppen-SID je
+Rolle im Anmelde-Audit (Auftrag B).
 
 ### A8. Prototyp-Anbieter und Fail-closed-Regeln
 
@@ -248,6 +268,15 @@ dieselbe Abstraktion lösbar, sobald der Anbieter wählbar ist.
 - Schaltflächen für nicht erlaubte Aktionen sind deaktiviert **und** haben einen Tooltip mit dem
   Grund. Der Dienst prüft trotzdem selbst.
 - Modul Kontrolleingriffe: Eigene Anforderungen zeigen "Freigabe durch andere Person nötig".
+- Leserechte (Auftrag B): Jedes Modul nennt die Berechtigungen, die es zum Anzeigen braucht
+  (`IAppModule.AnzeigeBerechtigungen`, mindestens eine davon). Die Navigation zeigt nur erlaubte
+  Module; ohne Rolle erscheint nur ein Hinweis ("Keine Rolle zugewiesen. Bitte an die IT wenden.").
+  Beim Benutzerwechsel im Prototyp wird neu bewertet. Konnten Rollengruppen wegen eines Fehlers nicht
+  aufgelöst werden, zeigt die Kopfzeile das deutlich und getrennt vom Fall "keine Rolle".
+- Die Dienste prüfen auch das Lesen selbst: Audit-Log nur mit `AuditLogLesen`, Anforderungen nur mit
+  einem Kontrolleingriff-Recht, Maschinendaten nur mit `MaschinenAnsehen`, Verlauf und Mittelwerte nur
+  mit `AuswertungAnsehen`. Verweigerungen gehen ins Audit, je Benutzer und Bereich höchstens einmal
+  pro Minute (kein Fluten bei regelmäßiger Aktualisierung).
 
 ### A11. Tests (xUnit, plattformneutral wo möglich)
 
@@ -261,7 +290,10 @@ dieselbe Abstraktion lösbar, sobald der Anbieter wählbar ist.
 - Konfiguration: unbekannter Anbieter, fehlende Datei, Prototyp im Release-Build.
 - Zeugenpfad: ohne Zeuge keine Selbstfreigabe; Zeuge gleich Anfordernder abgelehnt; Zeuge ohne Berechtigung
   (z. B. Bediener, Administration) abgelehnt; abgelaufene Bestätigung abgelehnt; Pflichtgrund fehlt abgelehnt;
-  Schichtleitung kann nie selbst freigeben; Audit enthält alle drei Kennungen.
+  Schichtleitung kann nie selbst freigeben; Audit enthält die Kennungen beider Personen.
+- Leserechte und Statusübergänge (Auftrag B): Rechte-Testmatrix für jede öffentliche
+  Dienstmethode und jede Rolle (plus keine Rolle), mit Vollständigkeitsprüfung; jeder Status mal
+  jede Aktion; Navigation je Rolle.
 - `WindowsBenutzerKontext`: Gruppenauflösung gegen eine austauschbare Schnittstelle
   (`IGruppenPruefer`) testen, damit die Tests ohne echte Windows-Gruppen laufen.
 
@@ -501,7 +533,7 @@ zeigt, welche Grundprinzipien die Maßnahmen abbilden.
 | Zero Trust: explizit prüfen | Jeder Dienst prüft selbst, nicht nur die Oberfläche | A6 |
 | Zero Trust: Annahme einer Kompromittierung | Audit-Schutz auf drei Ebenen, Hash-Kette geplant, Outbox | A5 |
 | Zeitlich begrenzter Zugriff (vergleichbar mit Privileged Identity Management) | Befristete Vertretungen mit Höchstdauer, im Voraus eintragbar | C2 |
-| Doppelte Kontrolle bei kritischen Aktionen | Vier-Augen-Prinzip, Zeugenpfad mit drei verschiedenen Personen und Pflichtgrund | A6 |
+| Doppelte Kontrolle bei kritischen Aktionen | Vier-Augen-Prinzip, Zeugenpfad mit zwei verschiedenen Personen (Instandhaltung und Zeuge) und Pflichtgrund | A6 |
 | Datensparsamkeit, Minimierung der Datenübertragung | Aggregate statt Rohwerte, inkrementelle Abfrage, seltene Aktualisierung | D2, D5 |
 | Zugriffsüberprüfung (Access Reviews) | Übersicht aktiver/zukünftiger/abgelaufener Zuweisungen | C4 |
 | Verschlüsselung bei der Übertragung | TLS mit Zertifikatsprüfung zur Datenbank | D3 |

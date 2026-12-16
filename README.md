@@ -112,8 +112,10 @@ das hält die Architektur austauschbar (z. B. SQLite → PostgreSQL, Simulation
 
 1. Neues Class-Library-Projekt unter `src/Modules/` anlegen
    (`net10.0-windows`, `UseWPF=true`, Referenz auf `Core` + `Shared`).
-2. `IAppModule` implementieren (Anzeigename, Icon, `RegisterServices`,
-   `ErzeugeStartView`).
+2. `IAppModule` implementieren (Anzeigename, Icon, `AnzeigeBerechtigungen`,
+   `RegisterServices`, `ErzeugeStartView`). `AnzeigeBerechtigungen` nennt die
+   Rechte, von denen der Benutzer mindestens eines braucht, um das Modul zu
+   sehen; leer heißt: nie sichtbar.
 3. In `IndustrieDashboard.App/App.xaml.cs` zur Liste `_alleModule` hinzufügen.
 
 Das war's – Navigation und DI-Wiring übernimmt die Shell automatisch.
@@ -144,11 +146,26 @@ Das war's – Navigation und DI-Wiring übernimmt die Shell automatisch.
   Debug-Builds). Fünf Rollen, zentrale Berechtigungsmatrix, Vier-Augen-Prinzip
   nach Kennung (nicht nach Anzeigename) inkl. Zeugenpfad bei Alleinbesetzung
   der Instandhaltung. Details: `docs/spec-identitaet-rollen.md`.
+  Empfehlung: Gruppen in `Sicherheit:RollenGruppen` **qualifiziert** eintragen
+  (`DOMÄNE\Gruppe` bzw. `RECHNER\Gruppe`), damit der Name eindeutig ist. Bei
+  einem Namen ohne Domäne/Rechner schreibt die Anwendung eine Warnung ins Log.
+  Die aufgelöste Gruppen-SID steht je Rolle im Anmelde-Audit.
 - **Vier-Augen-Prinzip:** Im Dashboard- und Kontrolleingriffe-Modul nutzbar
-  (Maschine auswählen → "Not-Stopp anfordern" → Anforderung landet in
+  (Maschine auswählen → "Stopp anfordern" → Anforderung landet in
   `KontrolleingriffAnforderungen` + Audit-Log; Freigabe/Ablehnung verweigert
   dieselbe Person, die angefordert hat - geprüft über die stabile Kennung,
-  nicht über den Anzeigenamen).
+  nicht über den Anzeigenamen). "Stopp anfordern" ist **kein Not-Halt**: Die
+  Anforderung wartet auf eine Freigabe, ein Not-Halt nie. Not-Halt nur an der
+  Maschine. Im Prototyp wird der Stopp auch nach der Freigabe noch nicht an
+  der Maschine ausgeführt (eigener, späterer Auftrag).
+- **Zeugenpfad:** Bei Alleinbesetzung der Instandhaltung darf die anfordernde
+  Person selbst freigeben, wenn ein Zeuge (Schichtleitung) bestätigt hat.
+  Beteiligt sind zwei Personen; der Zeuge muss eine andere Person sein als die
+  anfordernde/freigebende.
+- **Leserechte:** Die Navigation zeigt nur Module, für die der Benutzer ein
+  Recht hat; ohne Rolle erscheint nur ein Hinweis. Die Dienste prüfen das
+  Lesen zusätzlich selbst (Audit-Log, Anforderungen, Maschinendaten,
+  Auswertungen) und protokollieren Verweigerungen.
 
 ## Noch offen (nächste Ausbauschritte)
 
@@ -187,16 +204,33 @@ Windows 11, der aktuelle Stand (0.3) auf Windows 11.
 ## Sicherheit
 
 **Umgesetzt:** fünf Rollen mit zentraler Berechtigungsmatrix, Rollen im
-Betrieb nur aus echter Windows-Gruppenmitgliedschaft, Vier-Augen-Prinzip per
-stabiler Benutzerkennung (nicht per Anzeigename) mit Zeugenpfad, Audit-Log nur
-erweiterbar (Code und Datenbank-Trigger), jede Verweigerung protokolliert,
-„fail closed" (im Zweifel verweigern), Prüfung auf bekannte Schwachstellen
-und Dependabot für die Lieferkette.
+Betrieb nur aus echter Windows-Gruppenmitgliedschaft, Leserechte im Dienst
+erzwungen (keine Rolle = keine Fachdaten), Vier-Augen-Prinzip per stabiler
+Benutzerkennung (nicht per Anzeigename) mit Zeugenpfad, erlaubte
+Statusübergänge als Positivliste, Audit-Log nur erweiterbar (Code und
+Datenbank-Trigger), jede Verweigerung protokolliert, „fail closed" (im
+Zweifel verweigern), Prüfung auf bekannte Schwachstellen und Dependabot für
+die Lieferkette.
 
 **Bewusst noch offen:** Netzwerkbetrieb mit TLS, Serverdienst, externe
 Datenbank, Vertretungen (Spezifikation Teil C und D).
 
-**Wichtig:** Dies ist ein Prototyp. Er ist **nicht** für sicherheitsgerichtete
+**Bekannte Grenze des Prototyps:** Die Datenbank liegt pro Windows-Benutzer
+unter `%LOCALAPPDATA%\IndustrieDashboard\`. Mit dem Windows-Anbieter sieht
+deshalb jeder Benutzer nur seine eigenen Daten; das Vier-Augen-Prinzip über
+mehrere Windows-Konten funktioniert erst mit dem geplanten gemeinsamen Server.
+Wer die Datenbankdatei schreiben kann, kann den Audit-Schutz umgehen (zum
+Beispiel die Trigger entfernen oder die Datei austauschen); Code und Trigger
+schützen nur gegen Änderungen über die Anwendung.
+
+### Abgrenzung
+
+Das Programm ist **keine Sicherheitsfunktion** im Sinne der
+Maschinensicherheit und ersetzt **keine** Not-Halt-, Schutz- oder
+Verriegelungseinrichtungen. Kontrolleingriffe sind ein organisatorischer
+Freigabeprozess (wer hat wann was angefordert, wer hat freigegeben), keine
+sicherheitsgerichtete Steuerung. Der Knopf heißt deshalb „Stopp anfordern"
+und nicht „Not-Stopp". Der Prototyp ist **nicht** für sicherheitsgerichtete
 Steuerungsfunktionen an echten Anlagen zugelassen oder geprüft.
 
 Mehr dazu: [`SECURITY.md`](SECURITY.md) (auch: wie man eine Lücke meldet),

@@ -12,6 +12,50 @@ ergänzen. Beim Abschluss eines Meilensteins den Block mit Version und Datum ver
 
 ## Unveröffentlicht
 
+### Auftrag B: Leserechte erzwingen und Härtung (`docs/auftrag-b.md`)
+
+#### Sicherheit
+- Leserechte werden jetzt im Dienst erzwungen (vorher nur in der Matrix, nirgends geprüft):
+  Audit-Log nur mit `AuditLogLesen`, Kontrolleingriff-Anforderungen nur mit einem
+  Kontrolleingriff-Recht, Maschinendaten nur mit `MaschinenAnsehen`, Verlauf/Mittelwerte nur mit
+  `AuswertungAnsehen`. Verweigerungen gehen ins Audit, höchstens einmal pro Minute je Benutzer
+  und Bereich. Neu: `IAuditLogSchreiber` (ohne Rechteprüfung) und `IAuditLogLeser` (mit Prüfung)
+  statt `IAuditLogService`; `IMaschinenAnzeigeDienst` als gesicherter Lesezugang der Module.
+- Navigation zeigt nur erlaubte Module (`IAppModule.AnzeigeBerechtigungen`); ohne Rolle nur ein
+  Hinweis, keine Fachdaten. Beim Benutzerwechsel im Prototyp wird neu bewertet und, wenn nötig,
+  weg navigiert. Audit-Trail im Modul Kontrolleingriffe nur mit `AuditLogLesen`.
+- Statusübergänge als Positivliste (`KontrolleingriffUebergaenge`). Abweichungen vom bisherigen
+  Verhalten: Freigabe durch eine andere Person nur noch aus `Angefordert` (vorher auch während
+  des Zeugenpfads); `Ausgefuehrt` ist jetzt sicher ein Endzustand (vorher nicht ausgeschlossen).
+- Zuerst Berechtigung, dann Eingaben prüfen (auch die Textlänge beim Anfordern). Begründung beim
+  Ablehnen jetzt ebenfalls auf 500 Zeichen begrenzt. `maxAnzahl` beim Lesen 1..500, sonst
+  `ArgumentOutOfRangeException`.
+- Scheitert das Schreiben eines Verweigerungs-Eintrags, bleibt die Aktion verweigert; Fehler im Log
+  (Error) und verständliche `AuditSchreibfehlerException`.
+- Windows-Gruppen: Warnung bei unqualifiziertem Gruppennamen, aufgelöste Gruppen-SID je Rolle im
+  Anmelde-Audit. Kopfzeile zeigt deutlich, wenn Rollen wegen eines Fehlers nicht ermittelt
+  werden konnten (getrennt von „keine Rolle").
+
+#### Geändert
+- Dashboard: Knopf „Not-Stopp anfordern" heißt jetzt „Stopp anfordern", mit Hinweis „Kein
+  Not-Halt. Not-Halt nur an der Maschine." (Fund aus Stevens Praxistest). Verhalten sonst gleich.
+- Dashboard: Der Auslastungsverlauf ist eine Auswertung und erscheint nur mit `AuswertungAnsehen`
+  (Schichtleitung, Instandhaltung); sonst ein Hinweis.
+- Zeugenpfad sprachlich korrigiert: zwei beteiligte Personen, nicht drei (Spezifikation A6, Code,
+  Meldungen, README). Verhalten unverändert.
+- Uhr im Kontrolleingriff-Dienst über `TimeProvider` (im Test steuerbar).
+- `README.md`: Abschnitt „Abgrenzung" (keine Sicherheitsfunktion) und bekannte Grenze
+  „Datenbank pro Windows-Benutzer". `SECURITY.md`: „Ablauf einer Meldung", ehrlichere Aussagen zur
+  Konfiguration, bekannte Grenzen. `CLAUDE.md`: Regel Rechteprüfung + Rechte-Testmatrix.
+
+#### Hinzugefügt
+- Rechte-Testmatrix: jede öffentliche Dienstmethode x jede Rolle (plus keine Rolle), mit Test,
+  der bei einer neuen Dienstmethode ohne Matrix-Eintrag fehlschlägt. Dazu: jeder Status x jede
+  Aktion, echte Gleichzeitigkeit (genau eine Aktion gewinnt), abgelaufene Zeugenbestätigung mit
+  steuerbarer Uhr, sichtbare Module je Rolle.
+
+### Stufe 1b: CI, Lieferkette, README
+
 Grundlage: `docs/auftrag-ci-readme.md` (Stufe 1b: CI, Lieferkette, README).
 
 ### Hinzugefügt
