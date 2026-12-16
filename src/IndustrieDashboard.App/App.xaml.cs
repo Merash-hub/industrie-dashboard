@@ -14,6 +14,7 @@ using IndustrieDashboard.Modules.Maschinenueberwachung;
 using IndustrieDashboard.Modules.Schichtplanung;
 using IndustrieDashboard.Shared.Events;
 using IndustrieDashboard.Shared.Modules;
+using IndustrieDashboard.Shared.Mvvm;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -100,6 +101,7 @@ public partial class App : Application
             var verlaufsOptionen = konfiguration?.GetSection("Verlauf").Get<VerlaufsOptionen>() ?? new VerlaufsOptionen();
             services.AddInfrastruktur(sqliteDbPfad, verlaufsOptionen);
             services.AddSingleton<IEventAggregator, EventAggregator>();
+            services.AddSingleton<IBestaetigungsDialog, MessageBoxBestaetigungsDialog>();
 
             switch (identitaetsanbieter)
             {

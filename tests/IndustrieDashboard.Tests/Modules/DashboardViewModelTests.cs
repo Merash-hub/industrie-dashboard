@@ -160,5 +160,8 @@ public sealed class DashboardViewModelTests
 
         public Task<IReadOnlyList<KontrolleingriffAnforderung>> GetAlleAnforderungenAsync(int maxAnzahl = 100, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<KontrolleingriffAnforderung>>(Array.Empty<KontrolleingriffAnforderung>());
+
+        public Task<IReadOnlyDictionary<int, string>> GetMaschinenNamenAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<int, string>>(new Dictionary<int, string>());
     }
 }

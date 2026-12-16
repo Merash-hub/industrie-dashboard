@@ -27,7 +27,10 @@ public class AsyncRelayCommand : ICommand
 
     public bool CanExecute(object? parameter) => !_laeuft && (_canExecute?.Invoke(parameter) ?? true);
 
-    public async void Execute(object? parameter)
+    public async void Execute(object? parameter) => await ExecuteAsync(parameter);
+
+    /// <summary>Wie <see cref="Execute"/>, aber abwartbar (für Tests); gleiche Schutzregeln.</summary>
+    public async Task ExecuteAsync(object? parameter)
     {
         // Schutz auch bei direktem Aufruf (nicht nur über die Schaltfläche, die CanExecute prüft):
         // keine zweite Ausführung, solange die erste läuft, und nicht gegen die Bedingung.

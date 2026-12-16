@@ -49,6 +49,7 @@ public class KontrolleingriffService : IKontrolleingriffService
     private readonly IDbContextFactory<AppDbContext> _dbContextFactory;
     private readonly IBenutzerKontext _benutzerKontext;
     private readonly LesezugriffPruefer _lesezugriffPruefer;
+    private readonly IMaschinenDatenQuelle _maschinenDatenQuelle;
     private readonly TimeProvider _zeit;
     private readonly ILogger<KontrolleingriffService> _logger;
     private readonly TimeSpan _zeugenBestaetigungGueltigkeit;
@@ -57,6 +58,7 @@ public class KontrolleingriffService : IKontrolleingriffService
         IDbContextFactory<AppDbContext> dbContextFactory,
         IBenutzerKontext benutzerKontext,
         LesezugriffPruefer lesezugriffPruefer,
+        IMaschinenDatenQuelle maschinenDatenQuelle,
         TimeProvider zeit,
         ILogger<KontrolleingriffService> logger,
         TimeSpan? zeugenBestaetigungGueltigkeit = null)
@@ -64,6 +66,7 @@ public class KontrolleingriffService : IKontrolleingriffService
         _dbContextFactory = dbContextFactory;
         _benutzerKontext = benutzerKontext;
         _lesezugriffPruefer = lesezugriffPruefer;
+        _maschinenDatenQuelle = maschinenDatenQuelle;
         _zeit = zeit;
         _logger = logger;
         _zeugenBestaetigungGueltigkeit = zeugenBestaetigungGueltigkeit ?? StandardZeugenBestaetigungGueltigkeit;
@@ -457,6 +460,17 @@ public class KontrolleingriffService : IKontrolleingriffService
             .OrderByDescending(a => a.AngefordertAm)
             .Take(maxAnzahl)
             .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyDictionary<int, string>> GetMaschinenNamenAsync(CancellationToken ct = default)
+    {
+        await _lesezugriffPruefer.PruefeAsync("Kontrolleingriff-Anforderungen", ct, LeseBerechtigungen);
+
+        // Nur Id und Name weitergeben, nie Messwerte oder Status (die brauchen MaschinenAnsehen).
+        var maschinen = await _maschinenDatenQuelle.GetMaschinenAsync(ct);
+        return maschinen
+            .GroupBy(m => m.Id)
+            .ToDictionary(g => g.Key, g => g.First().Name);
     }
 
     private static bool IstEigene(KontrolleingriffAnforderung anforderung, Benutzer benutzer) =>

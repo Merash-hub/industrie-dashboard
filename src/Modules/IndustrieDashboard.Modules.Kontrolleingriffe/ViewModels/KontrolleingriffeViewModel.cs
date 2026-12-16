@@ -35,6 +35,7 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
     private readonly IBenutzerKontext _benutzerKontext;
     private readonly IBenutzerWechsel? _benutzerWechsel;
     private readonly IEventAggregator _eventAggregator;
+    private readonly IBestaetigungsDialog _bestaetigungsDialog;
 
     private string _aktuellerBenutzer;
     private AnforderungViewModel? _ausgewaehlteAnforderung;
@@ -48,8 +49,10 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
         IAuditLogLeser auditLogLeser,
         IBenutzerKontext benutzerKontext,
         IEventAggregator eventAggregator,
+        IBestaetigungsDialog bestaetigungsDialog,
         IBenutzerWechsel? benutzerWechsel = null)
     {
+        _bestaetigungsDialog = bestaetigungsDialog;
         _kontrolleingriffService = kontrolleingriffService;
         _auditLogLeser = auditLogLeser;
         _benutzerKontext = benutzerKontext;
@@ -188,9 +191,11 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
         if (DarfAnforderungenSehen)
         {
             var offene = await _kontrolleingriffService.GetOffeneAnforderungenAsync();
+            var maschinenNamen = await _kontrolleingriffService.GetMaschinenNamenAsync();
             foreach (var anforderung in offene.OrderByDescending(a => a.AngefordertAm))
             {
-                OffeneAnforderungen.Add(new AnforderungViewModel(anforderung, _benutzerKontext));
+                maschinenNamen.TryGetValue(anforderung.MaschineId, out var name);
+                OffeneAnforderungen.Add(new AnforderungViewModel(anforderung, _benutzerKontext, name));
             }
         }
 
@@ -208,13 +213,44 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private async Task FreigebenAsync(object? parameter) =>
+    private async Task FreigebenAsync(object? parameter)
+    {
+        if (!NachfrageBestaetigt(parameter, "freigeben", "Kontrolleingriff freigeben"))
+        {
+            return;
+        }
+
         await AktionAusfuehrenAsync(parameter, "freigegeben", "Freigeben",
             anforderungVm => _kontrolleingriffService.FreigebenAsync(anforderungVm.Id));
+    }
 
-    private async Task AblehnenAsync(object? parameter) =>
+    private async Task AblehnenAsync(object? parameter)
+    {
+        if (!NachfrageBestaetigt(parameter, "ablehnen", "Kontrolleingriff ablehnen"))
+        {
+            return;
+        }
+
         await AktionAusfuehrenAsync(parameter, "abgelehnt", "Ablehnen",
             anforderungVm => _kontrolleingriffService.AblehnenAsync(anforderungVm.Id, begruendung: null));
+    }
+
+    /// <summary>Ja/Nein-Rückfrage mit der Zusammenfassung der Karte; bei "Nein" passiert nichts.</summary>
+    private bool NachfrageBestaetigt(object? parameter, string verb, string titel)
+    {
+        if (parameter is not AnforderungViewModel anforderungVm)
+        {
+            return false;
+        }
+
+        if (_bestaetigungsDialog.Bestaetige(titel, anforderungVm.BestaetigungsFrage(verb)))
+        {
+            return true;
+        }
+
+        StatusMeldung = $"Abgebrochen: {anforderungVm.NummerAnzeige} wurde nicht {(verb == "freigeben" ? "freigegeben" : "abgelehnt")}.";
+        return false;
+    }
 
     private async Task ZurueckziehenAsync(object? parameter) =>
         await AktionAusfuehrenAsync(parameter, "zurückgezogen", "Zurückziehen",
@@ -245,7 +281,7 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
         {
             var anforderung = await aktion(anforderungVm);
 
-            StatusMeldung = $"Kontrolleingriff #{anforderung.Id} {vergangenheitsform}.";
+            StatusMeldung = $"{anforderungVm.NummerAnzeige} ({anforderungVm.AktionAnzeige} an {anforderungVm.MaschineAnzeige}) {vergangenheitsform}.";
 
             _eventAggregator.Publish(new KontrolleingriffStatusGeaendertEvent(
                 anforderung.Id, anforderung.MaschineId, anforderung.Status));

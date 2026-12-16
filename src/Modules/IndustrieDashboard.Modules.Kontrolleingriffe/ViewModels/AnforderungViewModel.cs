@@ -27,26 +27,89 @@ public class AnforderungViewModel : ViewModelBase
     private string _freigabeHinweis = string.Empty;
     private string _ausnahmeGrundEingabe = string.Empty;
 
-    public AnforderungViewModel(KontrolleingriffAnforderung anforderung, IBenutzerKontext benutzerKontext)
+    private readonly string? _maschinenName;
+
+    /// <param name="maschinenName">Name aus <see cref="IKontrolleingriffService.GetMaschinenNamenAsync"/>; <c>null</c> = Maschine unbekannt.</param>
+    public AnforderungViewModel(KontrolleingriffAnforderung anforderung, IBenutzerKontext benutzerKontext, string? maschinenName = null)
     {
         _anforderung = anforderung;
         _benutzerKontext = benutzerKontext;
+        _maschinenName = string.IsNullOrWhiteSpace(maschinenName) ? null : maschinenName;
         Aktualisiere();
     }
 
     public int Id => _anforderung.Id;
 
+    public string NummerAnzeige => $"Anforderung Nr. {_anforderung.Id}";
+
     public int MaschineId => _anforderung.MaschineId;
 
-    public string MaschineAnzeige => $"Maschine #{_anforderung.MaschineId}";
+    /// <summary>"Presse 1 (#3)", bei unbekannter Maschine "Maschine #3 (unbekannt)".</summary>
+    public string MaschineAnzeige => _maschinenName is null
+        ? $"Maschine #{_anforderung.MaschineId} (unbekannt)"
+        : $"{_maschinenName} (#{_anforderung.MaschineId})";
+
+    /// <summary>
+    /// Art des Eingriffs. Die Anforderung speichert sie (noch) nicht als eigenes
+    /// Feld; das Dashboard legt Stopps mit einer Beschreibung an, die mit
+    /// "Stopp" beginnt. Alles andere heißt ehrlich "Sonstiger Eingriff".
+    /// </summary>
+    public string AktionAnzeige => _anforderung.Beschreibung.StartsWith("Stopp", StringComparison.Ordinal)
+        ? "Stopp"
+        : "Sonstiger Eingriff";
 
     public string Beschreibung => _anforderung.Beschreibung;
 
     public string AngefordertVon => _anforderung.AngefordertVon;
 
-    public DateTime AngefordertAm => _anforderung.AngefordertAm;
+    /// <summary>Gespeichert wird UTC; angezeigt wird Ortszeit.</summary>
+    public DateTime AngefordertAm => AlsOrtszeit(_anforderung.AngefordertAm);
+
+    public string AngefordertAmAnzeige => AngefordertAm.ToString("dd.MM.yyyy HH:mm", System.Globalization.CultureInfo.GetCultureInfo("de-DE"));
 
     public KontrolleingriffStatus Status => _anforderung.Status;
+
+    /// <summary>Zeugenpfad läuft (Zeuge angefragt oder bestätigt): dann Zeuge und Ausnahmegrund anzeigen.</summary>
+    public bool IstZeugenpfad => Status is KontrolleingriffStatus.ZeugeAngefragt or KontrolleingriffStatus.ZeugeBestaetigt;
+
+    public string ZeugeAnzeige => string.IsNullOrWhiteSpace(_anforderung.ZeugeAnzeigename)
+        ? "noch nicht bestätigt"
+        : _anforderung.ZeugeBestaetigtAm is { } am
+            ? $"{_anforderung.ZeugeAnzeigename} (bestätigt am {AlsOrtszeit(am):dd.MM.yyyy HH:mm})"
+            : _anforderung.ZeugeAnzeigename!;
+
+    public string AusnahmeGrundAnzeige => string.IsNullOrWhiteSpace(_anforderung.AusnahmeGrund) ? "–" : _anforderung.AusnahmeGrund!;
+
+    public string FreigebenBeschriftung => $"{AktionAnzeige} freigeben";
+
+    public string AblehnenBeschriftung => $"{AktionAnzeige} ablehnen";
+
+    /// <summary>
+    /// Text für das Bestätigungsfenster, z. B. "Stopp an Presse 1 (#3) freigeben?"
+    /// plus Nummer, anfordernde Person, Zeitpunkt, Status und ggf. Zeugenpfad.
+    /// </summary>
+    public string BestaetigungsFrage(string verb)
+    {
+        var text = $"{AktionAnzeige} an {MaschineAnzeige} {verb}?\n\n"
+            + $"{NummerAnzeige}\n"
+            + $"Angefordert von: {AngefordertVon} am {AngefordertAmAnzeige}\n"
+            + $"Beschreibung: {Beschreibung}\n"
+            + $"Status: {StatusAnzeige}";
+
+        if (IstZeugenpfad)
+        {
+            text += $"\nZeuge: {ZeugeAnzeige}\nAusnahmegrund: {AusnahmeGrundAnzeige}";
+        }
+
+        return text;
+    }
+
+    private static DateTime AlsOrtszeit(DateTime zeit) => zeit.Kind switch
+    {
+        DateTimeKind.Local => zeit,
+        // SQLite liefert Unspecified; gespeichert wird immer UTC.
+        _ => DateTime.SpecifyKind(zeit, DateTimeKind.Utc).ToLocalTime()
+    };
 
     public string StatusAnzeige => Status switch
     {
@@ -151,7 +214,9 @@ public class AnforderungViewModel : ViewModelBase
 
         if (istEigene && Status != KontrolleingriffStatus.ZeugeBestaetigt)
         {
-            return "Freigabe durch andere Person nötig (bei Alleinbesetzung: 'Freigabe mit Zeuge').";
+            return Status == KontrolleingriffStatus.ZeugeAngefragt
+                ? "Eigene Anforderung: Freigabe erst nach Zeugenbestätigung (oder durch eine andere Person der Instandhaltung)."
+                : "Eigene Anforderung: Freigabe durch eine andere Person nötig (bei Alleinbesetzung: 'Freigabe mit Zeuge').";
         }
 
         return string.Empty;

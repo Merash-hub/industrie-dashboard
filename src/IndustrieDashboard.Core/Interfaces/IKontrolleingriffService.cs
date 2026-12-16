@@ -70,4 +70,13 @@ public interface IKontrolleingriffService
     /// Rechte wie <see cref="GetOffeneAnforderungenAsync"/>; <paramref name="maxAnzahl"/> muss zwischen 1 und 500 liegen.
     /// </summary>
     Task<IReadOnlyList<KontrolleingriffAnforderung>> GetAlleAnforderungenAsync(int maxAnzahl = 100, CancellationToken ct = default);
+
+    /// <summary>
+    /// Nur die Namen der Maschinen (Id → Name), damit eine Anforderung eindeutig
+    /// beschriftet werden kann. Rechte wie <see cref="GetOffeneAnforderungenAsync"/>,
+    /// bewusst ohne <see cref="Enums.Berechtigung.MaschinenAnsehen"/>: Wer über
+    /// einen Eingriff entscheidet, muss wissen, welche Maschine betroffen ist.
+    /// Messwerte, Status oder Verlauf liefert diese Methode nie.
+    /// </summary>
+    Task<IReadOnlyDictionary<int, string>> GetMaschinenNamenAsync(CancellationToken ct = default);
 }

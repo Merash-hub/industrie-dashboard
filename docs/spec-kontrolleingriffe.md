@@ -125,16 +125,29 @@ Daneben klein und kursiv der Hinweis "Prototyp: Benutzerwechsel ersetzt später
 die Anmeldung über Active Directory."
 
 **Offene Anforderungen:** Eine `materialDesign:Card` je Anforderung in einem
-`ItemsControl`. Angezeigt werden Maschine, Beschreibung, angefordert von und
-Zeitpunkt. Rechts zwei Knöpfe, "Freigeben" (an `DarfFreigeben` gebunden, mit
-`ToolTip` aus `FreigabeHinweis`) und "Ablehnen". Wenn die Liste leer ist, ein
-ruhiger Hinweistext statt einer leeren Fläche.
+`ItemsControl`. Jede Karte zeigt mit Bezeichnungen: "Anforderung Nr.", "Maschine"
+(Name mit Nummer dahinter, z. B. "Presse 1 (#3)"; unbekannt: "Maschine #3
+(unbekannt)"), "Aktion" (z. B. "Stopp"), "Angefordert von" und "Angefordert am"
+(Ortszeit), "Status", "Beschreibung", im Zeugenpfad zusätzlich "Zeuge" und
+"Ausnahmegrund". Den Namen liefert `IKontrolleingriffService.GetMaschinenNamenAsync`
+(nur Namen, Rechte wie das Lesen der Anforderungen), damit auch Rollen ohne
+`MaschinenAnsehen` erkennen, welche Maschine betroffen ist. Knöpfe:
+"Stopp freigeben" (an `DarfFreigeben`, `ToolTip` aus `FreigabeHinweis`),
+"Stopp ablehnen", "Eigene Anforderung zurückziehen". Vor Freigeben und Ablehnen
+fragt ein Ja/Nein-Fenster (`IBestaetigungsDialog`, vorausgewählt Nein) mit
+derselben Zusammenfassung nach, z. B. "Stopp an Presse 1 (#3) freigeben?
+Anforderung Nr. 12, Angefordert von: Thomas Krause am 16.12.2026 14:03". Wenn die
+Liste leer ist, ein ruhiger Hinweistext statt einer leeren Fläche.
 
-**Audit-Trail:** `DataGrid`, schreibgeschützt, Spalten Zeitstempel, Benutzer,
-Aktion, Zielobjekt, Begründung. Die letzten 100 Einträge, neueste oben.
+**Audit-Trail:** `DataGrid`, schreibgeschützt, Spalten Zeitstempel (Ortszeit),
+Benutzer, Aktion, Zielobjekt, Begründung. Die letzten 100 Einträge, neueste oben.
 
-Code-Behind nur `InitializeComponent()`, `DataContext` per Konstruktor, und im
-`Loaded`-Ereignis das Laden anstoßen. Keine Logik im Code-Behind.
+Das ganze Modul liegt in einem `ScrollViewer`, damit auch bei kleinem Fenster
+alle Karten und der Audit-Trail erreichbar sind.
+
+Code-Behind nur `InitializeComponent()`, `DataContext` per Konstruktor, im
+`Loaded`-Ereignis das Laden anstoßen und das Mausrad über der Tabelle an den
+Bildlauf der Seite weitergeben. Keine Logik im Code-Behind.
 
 ## 5. Verdrahtung über den EventAggregator
 

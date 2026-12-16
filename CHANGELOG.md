@@ -49,7 +49,23 @@ ergänzen. Beim Abschluss eines Meilensteins den Block mit Version und Datum ver
   „Datenbank pro Windows-Benutzer". `SECURITY.md`: „Ablauf einer Meldung", ehrlichere Aussagen zur
   Konfiguration, bekannte Grenzen. `CLAUDE.md`: Regel Rechteprüfung + Rechte-Testmatrix.
 
+- Modul Kontrolleingriffe (Nachbesserung nach Stevens Test): Jede Karte zeigt beschriftet
+  Anforderung Nr., Maschine mit Namen (`Presse 1 (#3)`, unbekannt: `Maschine #3 (unbekannt)`),
+  Aktion, „Angefordert von" mit Datum und Uhrzeit, Status und im Zeugenpfad Zeuge und
+  Ausnahmegrund. Knöpfe heißen z. B. „Stopp freigeben", „Stopp ablehnen", „Eigene Anforderung
+  zurückziehen". Vor Freigeben und Ablehnen fragt ein Ja/Nein-Fenster mit derselben
+  Zusammenfassung nach (vorausgewählt: Nein). Das ganze Modul ist scrollbar (Karten und
+  Audit-Trail), auch bei kleinem Fenster.
+- Neue Dienstmethode `IKontrolleingriffService.GetMaschinenNamenAsync`: nur Id und Name, Rechte
+  wie das Lesen der Anforderungen (nicht `MaschinenAnsehen`), Eintrag in der Rechte-Testmatrix.
+
+#### Behoben
+- Zeiten im Modul Kontrolleingriffe (Karten und Audit-Trail) wurden in UTC angezeigt, also im
+  Winter eine Stunde zu früh. Jetzt Ortszeit; gespeichert wird weiter UTC.
+
 #### Hinzugefügt
+- Tests für Beschriftung der Karten, unbekannte Maschine, Ortszeit, Zeugenpfad-Anzeige und das
+  Bestätigungsfenster (Nein ändert nichts, Ja gibt frei bzw. lehnt ab).
 - Rechte-Testmatrix: jede öffentliche Dienstmethode x jede Rolle (plus keine Rolle), mit Test,
   der bei einer neuen Dienstmethode ohne Matrix-Eintrag fehlschlägt. Dazu: jeder Status x jede
   Aktion, echte Gleichzeitigkeit (genau eine Aktion gewinnt), abgelaufene Zeugenbestätigung mit

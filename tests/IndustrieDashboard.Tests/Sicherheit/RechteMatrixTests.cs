@@ -97,6 +97,10 @@ public sealed class RechteMatrixTests : IDisposable
                 KontrolleingriffLeserechte,
                 u => u.KontrolleingriffService.GetAlleAnforderungenAsync(100)),
 
+            ["IKontrolleingriffService.GetMaschinenNamenAsync"] = (
+                KontrolleingriffLeserechte,
+                u => u.KontrolleingriffService.GetMaschinenNamenAsync()),
+
             ["IAuditLogLeser.GetEintraegeAsync"] = (
                 new[] { Berechtigung.AuditLogLesen },
                 u => u.AuditLogLeser.GetEintraegeAsync(100)),

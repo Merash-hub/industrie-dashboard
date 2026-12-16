@@ -68,6 +68,7 @@ public sealed class DienstUmgebung : IDisposable
         new(factory ?? DbContextFactory,
             benutzerKontext ?? BenutzerKontext,
             LesezugriffPruefer,
+            DatenQuelle,
             Uhr,
             logger ?? NullLogger<KontrolleingriffService>.Instance);
 

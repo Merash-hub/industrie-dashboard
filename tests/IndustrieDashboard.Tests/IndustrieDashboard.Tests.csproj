@@ -33,6 +33,8 @@
     <ProjectReference Include="..\..\src\IndustrieDashboard.App\IndustrieDashboard.App.csproj" />
     <!-- Für den DashboardViewModel-Test (Anzeigeverlauf, Spezifikation Teil B). -->
     <ProjectReference Include="..\..\src\Modules\IndustrieDashboard.Modules.Dashboard\IndustrieDashboard.Modules.Dashboard.csproj" />
+    <!-- Für den KontrolleingriffeViewModel-Test (Beschriftung, Bestätigungsfenster). -->
+    <ProjectReference Include="..\..\src\Modules\IndustrieDashboard.Modules.Kontrolleingriffe\IndustrieDashboard.Modules.Kontrolleingriffe.csproj" />
   </ItemGroup>
 
 </Project>

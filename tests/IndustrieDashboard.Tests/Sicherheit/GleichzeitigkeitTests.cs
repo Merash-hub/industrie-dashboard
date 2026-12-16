@@ -107,6 +107,7 @@ public sealed class GleichzeitigkeitTests : IDisposable
         new(new Factory(optionen),
             benutzer,
             new LesezugriffPruefer(benutzer, schreiber, uhr, NullLogger<LesezugriffPruefer>.Instance),
+            new FakeMaschinenDatenQuelle(),
             uhr,
             NullLogger<KontrolleingriffService>.Instance);
 
