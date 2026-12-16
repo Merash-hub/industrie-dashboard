@@ -14,7 +14,29 @@
         Background="{DynamicResource MaterialDesignPaper}"
         FontFamily="{materialDesign:MaterialDesignFont}">
 
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolZuSichtbarkeit" />
+
+        <!-- Hinweisseite statt eines Moduls (z. B. Benutzer ohne Rolle) - keine Fachdaten. -->
+        <DataTemplate DataType="{x:Type vm:HinweisAnsicht}">
+            <StackPanel Margin="48" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
+                <materialDesign:PackIcon Kind="AccountLockOutline" Width="56" Height="56" HorizontalAlignment="Center" Opacity="0.7" />
+                <TextBlock Text="{Binding Titel}" FontSize="22" FontWeight="Medium" HorizontalAlignment="Center" Margin="0,16,0,8" />
+                <TextBlock Text="{Binding Text}" FontSize="16" TextWrapping="Wrap" TextAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
+    </Window.Resources>
+
     <DockPanel>
+        <!-- Fehler bei der Rollenermittlung: deutlich und getrennt vom Fall "keine Rolle". -->
+        <Border DockPanel.Dock="Top" Background="#C62828" Padding="16,8"
+                Visibility="{Binding RollenFehlerVorhanden, Converter={StaticResource BoolZuSichtbarkeit}}">
+            <StackPanel Orientation="Horizontal">
+                <materialDesign:PackIcon Kind="AlertOctagonOutline" Width="20" Height="20" Foreground="White" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding RollenFehlerHinweis}" Foreground="White" FontWeight="Bold" Margin="8,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
         <!-- Kopfzeile: Anzeigename und Rollen (Spezifikation A10) - reine
              Information, keine Schutzfunktion; die Dienste prüfen selbst. -->
         <materialDesign:ColorZone DockPanel.Dock="Top" Mode="PrimaryMid" Padding="16,8">

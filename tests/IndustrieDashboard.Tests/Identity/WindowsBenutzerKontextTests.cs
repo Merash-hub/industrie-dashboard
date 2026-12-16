@@ -64,7 +64,7 @@ public class WindowsBenutzerKontextTests
         var kontext = new WindowsBenutzerKontext(Testbenutzer, gruppenPruefer, rollenGruppen, new FakeAuditLogService(), logger);
 
         Assert.Empty(kontext.Rollen);
-        Assert.Single(logger.Warnungen);
+        Assert.Single(logger.Warnungen, w => w.Contains("konnte nicht aufgelöst"));
     }
 
     [Fact]
@@ -146,6 +146,86 @@ public class WindowsBenutzerKontextTests
         Assert.Equal("Keine Rolle zugewiesen", eintrag.NeuerWert);
     }
 
+    [Fact]
+    public void Konstruktor_AnmeldeAuditEnthaeltJeRolleDieAufgeloesteGruppenSid()
+    {
+        var gruppenPruefer = new FakeGruppenPruefer(new Dictionary<string, bool?>
+        {
+            ["PC\\Industrie-Instandhaltung"] = true,
+            ["PC\\Industrie-Schichtleitung"] = false
+        });
+        var rollenGruppen = new RollenGruppenOptions
+        {
+            Instandhaltung = "PC\\Industrie-Instandhaltung",
+            Schichtleitung = "PC\\Industrie-Schichtleitung"
+        };
+        var audit = new FakeAuditLogService();
+
+        _ = new WindowsBenutzerKontext(Testbenutzer, gruppenPruefer, rollenGruppen, audit, NullLogger<WindowsBenutzerKontext>.Instance);
+
+        var eintrag = Assert.Single(audit.Eintraege);
+        Assert.Contains(FakeGruppenPruefer.SidFuer("PC\\Industrie-Instandhaltung"), eintrag.Begruendung);
+        // Auch ohne Mitgliedschaft steht die SID drin: Damit ist eine umgeleitete
+        // Konfiguration (Name zeigt auf andere Gruppe) im Audit nachvollziehbar.
+        Assert.Contains(FakeGruppenPruefer.SidFuer("PC\\Industrie-Schichtleitung"), eintrag.Begruendung);
+    }
+
+    [Fact]
+    public void Konstruktor_UnqualifizierterGruppenname_SchreibtWarnung_QualifizierterNicht()
+    {
+        var gruppenPruefer = new FakeGruppenPruefer(new Dictionary<string, bool?>
+        {
+            ["Industrie-Bediener"] = true,
+            ["DOMAENE\\Industrie-Instandhaltung"] = false
+        });
+        var rollenGruppen = new RollenGruppenOptions
+        {
+            Bediener = "Industrie-Bediener",
+            Instandhaltung = "DOMAENE\\Industrie-Instandhaltung"
+        };
+        var logger = new AufzeichnenderLogger();
+
+        _ = new WindowsBenutzerKontext(Testbenutzer, gruppenPruefer, rollenGruppen, new FakeAuditLogService(), logger);
+
+        var warnung = Assert.Single(logger.Warnungen);
+        Assert.Contains("Industrie-Bediener", warnung);
+        Assert.Contains("nicht qualifiziert", warnung);
+    }
+
+    [Theory]
+    [InlineData("PC\\Gruppe", true)]
+    [InlineData("DOMÄNE\\Industrie-Bediener", true)]
+    [InlineData("Gruppe", false)]
+    [InlineData("\\Gruppe", false)]
+    [InlineData("PC\\", false)]
+    public void IstQualifiziert_ErkenntDomaeneOderRechner(string gruppenname, bool erwartet) =>
+        Assert.Equal(erwartet, WindowsBenutzerKontext.IstQualifiziert(gruppenname));
+
+    [Fact]
+    public void RollenermittlungFehlerhaft_NurBeiAufloesungsfehler_NichtBeiFehlenderMitgliedschaft()
+    {
+        var ohneFehler = new WindowsBenutzerKontext(
+            Testbenutzer,
+            new FakeGruppenPruefer(new Dictionary<string, bool?> { ["PC\\A"] = false }),
+            new RollenGruppenOptions { Bediener = "PC\\A" },
+            new FakeAuditLogService(),
+            NullLogger<WindowsBenutzerKontext>.Instance);
+
+        var mitFehler = new WindowsBenutzerKontext(
+            Testbenutzer,
+            new FakeGruppenPruefer(new Dictionary<string, bool?> { ["PC\\A"] = true, ["PC\\Tippfehler"] = null }),
+            new RollenGruppenOptions { Bediener = "PC\\A", Instandhaltung = "PC\\Tippfehler" },
+            new FakeAuditLogService(),
+            NullLogger<WindowsBenutzerKontext>.Instance);
+
+        Assert.Empty(ohneFehler.Rollen);
+        Assert.False(ohneFehler.RollenermittlungFehlerhaft);
+
+        // Bediener vergeben, Instandhaltung wegen Fehler nicht: trotzdem Fehler melden.
+        Assert.Equal(new HashSet<Rolle> { Rolle.Bediener }, mitFehler.Rollen);
+        Assert.True(mitFehler.RollenermittlungFehlerhaft);
+    }
+
     // --- Härtung: zu breite Sammelgruppen ---
 
     [Theory]
@@ -182,10 +262,25 @@ public class WindowsBenutzerKontextTests
         using var identity = WindowsIdentity.GetCurrent();
         var pruefer = new WindowsGruppenPruefer(identity);
 
-        var istMitglied = pruefer.IstMitglied("Everyone", out var grund);
+        var ergebnis = pruefer.Pruefe("Everyone");
 
-        Assert.False(istMitglied);
-        Assert.NotNull(grund);
+        Assert.False(ergebnis.IstMitglied);
+        Assert.NotNull(ergebnis.Aufloesungsfehler);
+    }
+
+    [Fact]
+    public void WindowsGruppenPruefer_ZuBreiteGruppe_MeldetTrotzdemDieAufgeloesteSid()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var pruefer = new WindowsGruppenPruefer(identity);
+        // Lokalisierter Name von "Jeder"/"Everyone", damit der Test auf jeder Systemsprache läuft.
+        var jederName = new SecurityIdentifier(WellKnownSidType.WorldSid, null).Translate(typeof(NTAccount)).Value;
+
+        var ergebnis = pruefer.Pruefe(jederName);
+
+        Assert.False(ergebnis.IstMitglied);
+        Assert.NotNull(ergebnis.Aufloesungsfehler);
+        Assert.Equal("S-1-1-0", ergebnis.GruppenSid);
     }
 
     // --- Härtung: jede Ausnahme bei der Gruppenauflösung abfangen ---
@@ -198,10 +293,10 @@ public class WindowsBenutzerKontextTests
 
         // NTAccount(null) wirft ArgumentNullException - eine andere Ausnahme
         // als die bisher behandelte IdentityNotMappedException.
-        var istMitglied = pruefer.IstMitglied(null!, out var grund);
+        var ergebnis = pruefer.Pruefe(null!);
 
-        Assert.False(istMitglied);
-        Assert.NotNull(grund);
+        Assert.False(ergebnis.IstMitglied);
+        Assert.NotNull(ergebnis.Aufloesungsfehler);
     }
 
     private sealed class FakeGruppenPruefer : IGruppenPruefer
@@ -210,21 +305,21 @@ public class WindowsBenutzerKontextTests
 
         public FakeGruppenPruefer(IReadOnlyDictionary<string, bool?> mitgliedschaften) => _mitgliedschaften = mitgliedschaften;
 
-        public bool IstMitglied(string gruppenname, out string? aufloesungsFehler)
+        public GruppenPruefErgebnis Pruefe(string gruppenname)
         {
-            aufloesungsFehler = null;
-
             if (!_mitgliedschaften.TryGetValue(gruppenname, out var ergebnis) || ergebnis is null)
             {
-                aufloesungsFehler = $"Gruppe '{gruppenname}' nicht auflösbar (Test).";
-                return false;
+                return GruppenPruefErgebnis.Fehler($"Gruppe '{gruppenname}' nicht auflösbar (Test).");
             }
 
-            return ergebnis.Value;
+            return new GruppenPruefErgebnis(ergebnis.Value, SidFuer(gruppenname), null);
         }
+
+        /// <summary>Feste, vom Namen abgeleitete Test-SID (stabil innerhalb eines Laufs).</summary>
+        public static string SidFuer(string gruppenname) => $"S-1-5-21-9-9-9-{1000 + gruppenname.Length}";
     }
 
-    private sealed class FakeAuditLogService : IAuditLogService
+    private sealed class FakeAuditLogService : IAuditLogSchreiber
     {
         public List<AuditLogEintrag> Eintraege { get; } = new();
 
@@ -233,9 +328,6 @@ public class WindowsBenutzerKontextTests
             Eintraege.Add(eintrag);
             return Task.CompletedTask;
         }
-
-        public Task<IReadOnlyList<AuditLogEintrag>> GetEintraegeAsync(int maxAnzahl = 200, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<AuditLogEintrag>>(Eintraege.AsReadOnly());
     }
 
     private sealed class AufzeichnenderLogger : ILogger<WindowsBenutzerKontext>

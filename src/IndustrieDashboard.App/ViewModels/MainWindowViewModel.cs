@@ -10,15 +10,28 @@ namespace IndustrieDashboard.App.ViewModels;
 /// <summary>
 /// ViewModel der Shell (MainWindow). Kennt nur die Liste der Module und deren
 /// Metadaten - welche fachlichen Views dahinterstecken, ist der Shell egal
-/// (siehe IAppModule.ErzeugeStartView). Zeigt zusätzlich die Kopfzeile mit
-/// Anzeigename und Rollen (Spezifikation A10) - reine Information, keine
-/// Schutzfunktion; die Dienste prüfen jede Aktion unabhängig selbst.
+/// (siehe IAppModule.ErzeugeStartView).
+///
+/// Navigation nach Leserechten: Angezeigt werden nur Module, für die der
+/// Benutzer mindestens eine der <see cref="IAppModule.AnzeigeBerechtigungen"/>
+/// hat (<see cref="ModulFreigabe"/>). Ohne Rolle gibt es keine Module, nur eine
+/// Hinweisseite. Beim Benutzerwechsel (Prototyp) wird neu bewertet; ist das
+/// aktuelle Modul nicht mehr erlaubt, wird weg navigiert. Die Dienste prüfen
+/// beim Lesen zusätzlich selbst.
+///
+/// Kopfzeile mit Anzeigename und Rollen (Spezifikation A10), dazu eine
+/// deutliche Warnung, wenn Rollen wegen eines Fehlers nicht ermittelt werden konnten.
 /// </summary>
 public class MainWindowViewModel : ViewModelBase, IDisposable
 {
+    public const string KeineRolleText = "Keine Rolle zugewiesen. Bitte an die IT wenden.";
+
+    public const string RollenFehlerText = "Rollen konnten nicht ermittelt werden, bitte IT verständigen.";
+
     private readonly IServiceProvider _serviceProvider;
     private readonly IBenutzerKontext _benutzerKontext;
     private readonly WindowsBenutzerKontext? _windowsBenutzerKontext;
+    private readonly IReadOnlyList<NavigationEintrag> _alleEintraege;
     private object? _aktuelleAnsicht;
     private NavigationEintrag? _ausgewaehlterEintrag;
     private IServiceScope? _aktuellerModulScope;
@@ -33,16 +46,17 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
         _benutzerKontext = benutzerKontext;
         _windowsBenutzerKontext = windowsBenutzerKontext;
 
-        foreach (var modul in module.OrderBy(m => m.Reihenfolge))
-        {
-            NavigationEintraege.Add(new NavigationEintrag(modul));
-        }
+        _alleEintraege = module
+            .OrderBy(m => m.Reihenfolge)
+            .Select(m => new NavigationEintrag(m))
+            .ToList();
 
-        AusgewaehlterEintrag = NavigationEintraege.FirstOrDefault();
+        AktualisiereNavigation();
 
         _benutzerKontext.BenutzerGewechselt += OnBenutzerGewechselt;
     }
 
+    /// <summary>Nur die für den aktuellen Benutzer erlaubten Module.</summary>
     public ObservableCollection<NavigationEintrag> NavigationEintraege { get; } = new();
 
     public string AngemeldeterBenutzer => _benutzerKontext.AktuellerBenutzer.Anzeigename;
@@ -50,6 +64,15 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
     public string RollenAnzeige => _benutzerKontext.Rollen.Count == 0
         ? KeineRolleHinweis()
         : string.Join(", ", _benutzerKontext.Rollen.Select(r => r.ToString()).OrderBy(r => r));
+
+    /// <summary>
+    /// Mindestens eine Rollengruppe ließ sich nicht auflösen. Getrennt vom Fall
+    /// "keine Rolle": Dort wurde fehlerfrei geprüft und der Benutzer ist in
+    /// keiner Gruppe; hier fehlt womöglich eine Rolle wegen eines Fehlers.
+    /// </summary>
+    public bool RollenFehlerVorhanden => _windowsBenutzerKontext?.RollenermittlungFehlerhaft == true;
+
+    public string RollenFehlerHinweis => RollenFehlerVorhanden ? RollenFehlerText : string.Empty;
 
     /// <summary>
     /// Ist für den Windows-Anbieter keine einzige Rolle vergeben, nennt der
@@ -85,11 +108,72 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
         get => _ausgewaehlterEintrag;
         set
         {
+            // Nur erlaubte Einträge lassen sich auswählen (fail closed), auch
+            // wenn jemand die Eigenschaft direkt setzt.
+            if (value is not null && !NavigationEintraege.Contains(value))
+            {
+                return;
+            }
+
             if (SetProperty(ref _ausgewaehlterEintrag, value) && value is not null)
             {
                 WechsleModul(value);
             }
         }
+    }
+
+    /// <summary>
+    /// Bringt die Navigation auf den Stand der aktuellen Rechte. Die Liste wird
+    /// nur um Einträge ergänzt bzw. gekürzt (nicht neu aufgebaut), damit ein
+    /// weiterhin erlaubtes Modul geöffnet bleibt und nicht neu erzeugt wird.
+    /// </summary>
+    private void AktualisiereNavigation()
+    {
+        var erlaubt = _alleEintraege
+            .Where(e => ModulFreigabe.IstSichtbar(e.Modul, _benutzerKontext))
+            .ToList();
+
+        foreach (var eintrag in NavigationEintraege.Where(e => !erlaubt.Contains(e)).ToList())
+        {
+            NavigationEintraege.Remove(eintrag);
+        }
+
+        for (var i = 0; i < erlaubt.Count; i++)
+        {
+            if (i >= NavigationEintraege.Count || !ReferenceEquals(NavigationEintraege[i], erlaubt[i]))
+            {
+                NavigationEintraege.Insert(i, erlaubt[i]);
+            }
+        }
+
+        if (_ausgewaehlterEintrag is not null && erlaubt.Contains(_ausgewaehlterEintrag))
+        {
+            return;
+        }
+
+        if (erlaubt.Count > 0)
+        {
+            AusgewaehlterEintrag = erlaubt[0];
+            return;
+        }
+
+        _ausgewaehlterEintrag = null;
+        OnPropertyChanged(nameof(AusgewaehlterEintrag));
+        ZeigeHinweis();
+    }
+
+    private void ZeigeHinweis()
+    {
+        var text = _benutzerKontext.Rollen.Count == 0 && RollenFehlerVorhanden
+            ? RollenFehlerText
+            : _benutzerKontext.Rollen.Count == 0
+                ? KeineRolleText
+                : "Für Ihre Rolle ist kein Modul freigegeben. Bitte an die IT wenden.";
+
+        var vorherigerScope = _aktuellerModulScope;
+        _aktuellerModulScope = null;
+        AktuelleAnsicht = new HinweisAnsicht("Kein Zugriff", text);
+        vorherigerScope?.Dispose();
     }
 
     /// <summary>
@@ -115,6 +199,9 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
     {
         OnPropertyChanged(nameof(AngemeldeterBenutzer));
         OnPropertyChanged(nameof(RollenAnzeige));
+        OnPropertyChanged(nameof(RollenFehlerVorhanden));
+        OnPropertyChanged(nameof(RollenFehlerHinweis));
+        AktualisiereNavigation();
     }
 
     /// <summary>Wird beim Beenden der Anwendung über den DI-Container aufgerufen (siehe App.xaml.cs).</summary>

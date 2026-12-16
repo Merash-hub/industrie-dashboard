@@ -1,3 +1,4 @@
+using IndustrieDashboard.Core.Enums;
 using IndustrieDashboard.Modules.Maschinenueberwachung.Views;
 using IndustrieDashboard.Shared.Modules;
 using IndustrieDashboard.Shared.Mvvm;
@@ -12,6 +13,8 @@ public class MaschinenueberwachungModule : IAppModule
     public string IconKind => "Gauge";
 
     public int Reihenfolge => 2;
+
+    public IReadOnlySet<Berechtigung> AnzeigeBerechtigungen { get; } = new HashSet<Berechtigung> { Berechtigung.MaschinenAnsehen };
 
     public void RegisterServices(IServiceCollection services)
     {

@@ -120,7 +120,7 @@ public partial class App : Application
                     services.AddSingleton<WindowsBenutzerKontext>(sp =>
                         WindowsBenutzerKontext.AusAktuellerAnmeldung(
                             rollenGruppen,
-                            sp.GetRequiredService<IAuditLogService>(),
+                            sp.GetRequiredService<IAuditLogSchreiber>(),
                             sp.GetRequiredService<ILogger<WindowsBenutzerKontext>>()));
                     services.AddSingleton<IBenutzerKontext>(sp => sp.GetRequiredService<WindowsBenutzerKontext>());
                     break;

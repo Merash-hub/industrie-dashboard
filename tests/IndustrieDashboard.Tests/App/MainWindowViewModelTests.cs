@@ -31,7 +31,7 @@ public sealed class MainWindowViewModelTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddSingleton<IEventAggregator, EventAggregator>();
-        services.AddSingleton<IAuditLogService>(new FakeAuditLogService());
+        services.AddSingleton<IAuditLogSchreiber>(new FakeAuditLogService());
         services.AddSingleton<PrototypBenutzerKontext>();
         services.AddSingleton<IBenutzerKontext>(sp => sp.GetRequiredService<PrototypBenutzerKontext>());
         services.AddTransient<AbonnierendesTestViewModel>();
@@ -72,12 +72,9 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal(0, _benutzerKontext.AnzahlBenutzerGewechseltAbonnenten);
     }
 
-    private sealed class FakeAuditLogService : IAuditLogService
+    private sealed class FakeAuditLogService : IAuditLogSchreiber
     {
         public Task ProtokolliereAsync(IndustrieDashboard.Core.Models.AuditLogEintrag eintrag, CancellationToken ct = default) => Task.CompletedTask;
-
-        public Task<IReadOnlyList<IndustrieDashboard.Core.Models.AuditLogEintrag>> GetEintraegeAsync(int maxAnzahl = 200, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<IndustrieDashboard.Core.Models.AuditLogEintrag>>(Array.Empty<IndustrieDashboard.Core.Models.AuditLogEintrag>());
     }
 
     private sealed class TestModul : IAppModule
@@ -93,6 +90,10 @@ public sealed class MainWindowViewModelTests : IDisposable
         public string IconKind => "Test";
 
         public int Reihenfolge { get; }
+
+        // Jeder Prototyp-Testbenutzer hat MaschinenAnsehen: beide Module bleiben sichtbar.
+        public IReadOnlySet<IndustrieDashboard.Core.Enums.Berechtigung> AnzeigeBerechtigungen { get; } =
+            new HashSet<IndustrieDashboard.Core.Enums.Berechtigung> { IndustrieDashboard.Core.Enums.Berechtigung.MaschinenAnsehen };
 
         public void RegisterServices(IServiceCollection services)
         {

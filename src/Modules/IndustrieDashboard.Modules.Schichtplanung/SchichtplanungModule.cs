@@ -1,3 +1,4 @@
+using IndustrieDashboard.Core.Enums;
 using IndustrieDashboard.Modules.Schichtplanung.Views;
 using IndustrieDashboard.Shared.Modules;
 using IndustrieDashboard.Shared.Mvvm;
@@ -12,6 +13,8 @@ public class SchichtplanungModule : IAppModule
     public string IconKind => "CalendarAccount";
 
     public int Reihenfolge => 1;
+
+    public IReadOnlySet<Berechtigung> AnzeigeBerechtigungen { get; } = new HashSet<Berechtigung> { Berechtigung.SchichtplanAnsehen };
 
     public void RegisterServices(IServiceCollection services)
     {

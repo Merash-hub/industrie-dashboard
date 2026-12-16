@@ -32,13 +32,13 @@ public class PrototypBenutzerKontext : IBenutzerKontext, IBenutzerWechsel
         (new Benutzer(new BenutzerKennung("proto:nina"), "Nina Fischer (Administration)"), RollenMenge(Rolle.Administration)),
     };
 
-    private readonly IAuditLogService _auditLogService;
+    private readonly IAuditLogSchreiber _auditLogSchreiber;
     private int _aktuellerIndex;
 
-    public PrototypBenutzerKontext(IAuditLogService auditLogService)
+    public PrototypBenutzerKontext(IAuditLogSchreiber auditLogSchreiber)
     {
         StelleDebugBuildSicher();
-        _auditLogService = auditLogService;
+        _auditLogSchreiber = auditLogSchreiber;
         ProtokolliereAnmeldungAsync().GetAwaiter().GetResult();
     }
 
@@ -99,7 +99,7 @@ public class PrototypBenutzerKontext : IBenutzerKontext, IBenutzerWechsel
     private Task ProtokolliereAnmeldungAsync()
     {
         var benutzer = AktuellerBenutzer;
-        return _auditLogService.ProtokolliereAsync(new AuditLogEintrag
+        return _auditLogSchreiber.ProtokolliereAsync(new AuditLogEintrag
         {
             Benutzer = benutzer.Anzeigename,
             BenutzerKennung = benutzer.Kennung.Wert,

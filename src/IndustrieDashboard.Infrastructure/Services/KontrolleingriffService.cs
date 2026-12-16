@@ -2,8 +2,10 @@ using IndustrieDashboard.Core.Enums;
 using IndustrieDashboard.Core.Exceptions;
 using IndustrieDashboard.Core.Interfaces;
 using IndustrieDashboard.Core.Models;
+using IndustrieDashboard.Core.Regeln;
 using IndustrieDashboard.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IndustrieDashboard.Infrastructure.Services;
 
@@ -19,14 +21,24 @@ namespace IndustrieDashboard.Infrastructure.Services;
 /// <c>SaveChangesAsync</c> gespeichert, was EF Core intern bereits atomar in
 /// einer Transaktion ausführt.
 ///
-/// Reihenfolge in jeder Aktion: Zuerst die generische Berechtigung prüfen,
-/// erst danach die Anforderung per Id laden. So erfährt eine Person ohne
-/// jede Berechtigung nie, ob eine bestimmte Anforderungsnummer überhaupt
-/// existiert (Härtung).
+/// Reihenfolge in jeder Methode: Zuerst die Berechtigung prüfen, dann die
+/// Eingaben (Textlänge, maxAnzahl), erst danach die Anforderung per Id laden.
+/// So erfährt eine Person ohne Berechtigung weder, ob eine Anforderungsnummer
+/// existiert, noch etwas über die Eingaberegeln (Härtung). Erlaubte
+/// Statusübergänge stehen als Positivliste in <see cref="KontrolleingriffUebergaenge"/>.
 /// </summary>
 public class KontrolleingriffService : IKontrolleingriffService
 {
     private static readonly TimeSpan StandardZeugenBestaetigungGueltigkeit = TimeSpan.FromMinutes(15);
+
+    /// <summary>Lesen der Anforderungen: mindestens eines dieser Rechte.</summary>
+    private static readonly Berechtigung[] LeseBerechtigungen =
+    {
+        Berechtigung.KontrolleingriffAnfordern,
+        Berechtigung.KontrolleingriffFreigeben,
+        Berechtigung.KontrolleingriffAblehnen,
+        Berechtigung.KontrolleingriffAlsZeugeBestaetigen
+    };
 
     /// <summary>Härtung: Freitext-Felder werden abgelehnt, nicht abgeschnitten, wenn sie das überschreiten.</summary>
     private const int MaxLaengeText = 500;
@@ -36,22 +48,31 @@ public class KontrolleingriffService : IKontrolleingriffService
 
     private readonly IDbContextFactory<AppDbContext> _dbContextFactory;
     private readonly IBenutzerKontext _benutzerKontext;
+    private readonly LesezugriffPruefer _lesezugriffPruefer;
+    private readonly TimeProvider _zeit;
+    private readonly ILogger<KontrolleingriffService> _logger;
     private readonly TimeSpan _zeugenBestaetigungGueltigkeit;
 
     public KontrolleingriffService(
         IDbContextFactory<AppDbContext> dbContextFactory,
         IBenutzerKontext benutzerKontext,
+        LesezugriffPruefer lesezugriffPruefer,
+        TimeProvider zeit,
+        ILogger<KontrolleingriffService> logger,
         TimeSpan? zeugenBestaetigungGueltigkeit = null)
     {
         _dbContextFactory = dbContextFactory;
         _benutzerKontext = benutzerKontext;
+        _lesezugriffPruefer = lesezugriffPruefer;
+        _zeit = zeit;
+        _logger = logger;
         _zeugenBestaetigungGueltigkeit = zeugenBestaetigungGueltigkeit ?? StandardZeugenBestaetigungGueltigkeit;
     }
 
+    private DateTime JetztUtc => _zeit.GetUtcNow().UtcDateTime;
+
     public async Task<KontrolleingriffAnforderung> AnfordernAsync(int maschineId, string beschreibung, CancellationToken ct = default)
     {
-        PruefeLaenge(beschreibung, nameof(beschreibung), "Die Beschreibung");
-
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         var aktueller = _benutzerKontext.AktuellerBenutzer;
         var zielobjekt = $"Maschine #{maschineId}";
@@ -63,18 +84,23 @@ public class KontrolleingriffService : IKontrolleingriffService
                 grund => new NichtBerechtigtException(grund), ct);
         }
 
+        PruefeLaenge(beschreibung, nameof(beschreibung), "Die Beschreibung");
+
+        var jetzt = JetztUtc;
         var anforderung = new KontrolleingriffAnforderung
         {
             MaschineId = maschineId,
             Beschreibung = beschreibung,
             AngefordertVon = aktueller.Anzeigename,
             AngefordertVonKennung = aktueller.Kennung.Wert,
+            AngefordertAm = jetzt,
             Status = KontrolleingriffStatus.Angefordert
         };
 
         db.KontrolleingriffAnforderungen.Add(anforderung);
         db.AuditLogEintraege.Add(new AuditLogEintrag
         {
+            Zeitstempel = jetzt,
             Benutzer = aktueller.Anzeigename,
             BenutzerKennung = aktueller.Kennung.Wert,
             Kategorie = AuditKategorie.Kontrolleingriff,
@@ -91,63 +117,67 @@ public class KontrolleingriffService : IKontrolleingriffService
 
     public async Task<KontrolleingriffAnforderung> FreigebenAsync(int anforderungId, CancellationToken ct = default)
     {
+        const string aktion = "Kontrolleingriff freigegeben";
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         var aktueller = _benutzerKontext.AktuellerBenutzer;
 
         if (!_benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffFreigeben))
         {
-            throw await VerweigereAsync(db, "Kontrolleingriff freigegeben", $"Anforderung #{anforderungId}",
+            throw await VerweigereAsync(db, aktion, $"Anforderung #{anforderungId}",
                 "Keine Berechtigung zum Freigeben (nur Instandhaltung).",
                 grund => new NichtBerechtigtException(grund), ct);
         }
 
         var anforderung = await LadeAsync(db, anforderungId, ct);
         var zielobjekt = $"Maschine #{anforderung.MaschineId}";
+        var istSelbstfreigabe = IstEigene(anforderung, aktueller);
+        var art = istSelbstfreigabe ? KontrolleingriffAktion.Selbstfreigabe : KontrolleingriffAktion.Fremdfreigabe;
 
-        if (IstAbgeschlossen(anforderung.Status))
+        if (!KontrolleingriffUebergaenge.IstErlaubt(art, anforderung.Status))
         {
-            throw await VerweigereAsync(db, "Kontrolleingriff freigegeben", zielobjekt,
-                $"Anforderung #{anforderungId} ist bereits abgeschlossen (Status {anforderung.Status}); kein doppeltes Freigeben.",
-                grund => new InvalidOperationException(grund), ct);
-        }
-
-        var istSelbstfreigabe = string.Equals(anforderung.AngefordertVonKennung, aktueller.Kennung.Wert, StringComparison.Ordinal);
-
-        if (istSelbstfreigabe)
-        {
-            // Zeugenpfad (A6): Selbstfreigabe ist nur erlaubt, wenn zuvor eine
-            // dritte Person als Zeuge bestätigt hat und das noch nicht abgelaufen ist.
-            if (anforderung.Status != KontrolleingriffStatus.ZeugeBestaetigt)
+            if (istSelbstfreigabe && anforderung.Status is KontrolleingriffStatus.Angefordert or KontrolleingriffStatus.ZeugeAngefragt)
             {
-                throw await VerweigereAsync(db, "Kontrolleingriff freigegeben", zielobjekt,
+                // Zeugenpfad (A6): Selbstfreigabe erst nach Zeugenbestätigung.
+                throw await VerweigereAsync(db, aktion, zielobjekt,
                     "Vier-Augen-Prinzip verletzt: Selbstfreigabe ist nur nach Zeugenbestätigung möglich (siehe 'Freigabe mit Zeuge').",
                     grund => new VierAugenVerletzungException(grund), ct);
             }
 
-            if (anforderung.ZeugeBestaetigtAm is null
-                || DateTime.UtcNow - anforderung.ZeugeBestaetigtAm.Value > _zeugenBestaetigungGueltigkeit)
-            {
-                throw await VerweigereAsync(db, "Kontrolleingriff freigegeben", zielobjekt,
-                    "Die Zeugenbestätigung ist abgelaufen; die Selbstfreigabe muss erneut mit Zeuge angefordert werden.",
-                    grund => new VierAugenVerletzungException(grund), ct);
-            }
+            var hinweis = istSelbstfreigabe
+                ? "Selbstfreigabe ist nur im Status 'ZeugeBestaetigt' möglich."
+                : "Freigabe durch eine andere Person ist nur im Status 'Angefordert' möglich; im Zeugenpfad schließt die anfordernde Person die Freigabe selbst ab.";
+            throw await VerweigereAsync(db, aktion, zielobjekt,
+                $"Anforderung #{anforderungId} kann im Status {anforderung.Status} nicht freigegeben werden. {hinweis}",
+                grund => new InvalidOperationException(grund), ct);
         }
 
+        if (istSelbstfreigabe
+            && (anforderung.ZeugeBestaetigtAm is null
+                || JetztUtc - anforderung.ZeugeBestaetigtAm.Value > _zeugenBestaetigungGueltigkeit))
+        {
+            throw await VerweigereAsync(db, aktion, zielobjekt,
+                "Die Zeugenbestätigung ist abgelaufen; die Selbstfreigabe muss erneut mit Zeuge angefordert werden.",
+                grund => new VierAugenVerletzungException(grund), ct);
+        }
+
+        var vorherigerStatus = anforderung.Status;
+        var jetzt = JetztUtc;
         anforderung.Status = KontrolleingriffStatus.Freigegeben;
         anforderung.FreigegebenVon = aktueller.Anzeigename;
         anforderung.FreigegebenVonKennung = aktueller.Kennung.Wert;
-        anforderung.FreigegebenAm = DateTime.UtcNow;
+        anforderung.FreigegebenAm = jetzt;
 
         if (istSelbstfreigabe)
         {
             db.AuditLogEintraege.Add(new AuditLogEintrag
             {
+                Zeitstempel = jetzt,
                 Benutzer = aktueller.Anzeigename,
                 BenutzerKennung = aktueller.Kennung.Wert,
                 Kategorie = AuditKategorie.FreigabeMitZeuge,
                 Aktion = "Kontrolleingriff freigegeben (Zeugenpfad, Alleinbesetzung)",
                 Zielobjekt = zielobjekt,
-                AlterWert = "ZeugeBestaetigt",
+                AlterWert = vorherigerStatus.ToString(),
                 NeuerWert =
                     $"Freigegeben. AngefordertVonKennung={anforderung.AngefordertVonKennung}; " +
                     $"FreigegebenVonKennung={anforderung.FreigegebenVonKennung}; ZeugeKennung={anforderung.ZeugeKennung}",
@@ -159,45 +189,49 @@ public class KontrolleingriffService : IKontrolleingriffService
         {
             db.AuditLogEintraege.Add(new AuditLogEintrag
             {
+                Zeitstempel = jetzt,
                 Benutzer = aktueller.Anzeigename,
                 BenutzerKennung = aktueller.Kennung.Wert,
                 Kategorie = AuditKategorie.Kontrolleingriff,
-                Aktion = "Kontrolleingriff freigegeben",
+                Aktion = aktion,
                 Zielobjekt = zielobjekt,
-                AlterWert = "Angefordert",
+                AlterWert = vorherigerStatus.ToString(),
                 NeuerWert = "Freigegeben",
                 GegengezeichnetVon = aktueller.Anzeigename
             });
         }
 
-        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, "Kontrolleingriff freigegeben", zielobjekt, ct);
+        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, aktion, zielobjekt, ct);
     }
 
     public async Task<KontrolleingriffAnforderung> AblehnenAsync(int anforderungId, string? begruendung, CancellationToken ct = default)
     {
+        const string aktion = "Kontrolleingriff abgelehnt";
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         var aktueller = _benutzerKontext.AktuellerBenutzer;
 
         if (!_benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffAblehnen))
         {
-            throw await VerweigereAsync(db, "Kontrolleingriff abgelehnt", $"Anforderung #{anforderungId}",
+            throw await VerweigereAsync(db, aktion, $"Anforderung #{anforderungId}",
                 "Keine Berechtigung zum Ablehnen (nur Instandhaltung).",
                 grund => new NichtBerechtigtException(grund), ct);
         }
 
+        PruefeLaenge(begruendung, nameof(begruendung), "Die Begründung");
+
         var anforderung = await LadeAsync(db, anforderungId, ct);
         var zielobjekt = $"Maschine #{anforderung.MaschineId}";
 
-        if (IstAbgeschlossen(anforderung.Status))
+        if (!KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.Ablehnen, anforderung.Status))
         {
-            throw await VerweigereAsync(db, "Kontrolleingriff abgelehnt", zielobjekt,
-                $"Anforderung #{anforderungId} ist bereits abgeschlossen (Status {anforderung.Status}).",
+            throw await VerweigereAsync(db, aktion, zielobjekt,
+                $"Anforderung #{anforderungId} kann im Status {anforderung.Status} nicht abgelehnt werden (bereits abgeschlossen).",
                 grund => new InvalidOperationException(grund), ct);
         }
 
-        if (string.Equals(anforderung.AngefordertVonKennung, aktueller.Kennung.Wert, StringComparison.Ordinal))
+        if (IstEigene(anforderung, aktueller))
         {
-            throw await VerweigereAsync(db, "Kontrolleingriff abgelehnt", zielobjekt,
+            throw await VerweigereAsync(db, aktion, zielobjekt,
                 "Vier-Augen-Prinzip verletzt: Anfordernde und ablehnende Person müssen unterschiedlich sein.",
                 grund => new VierAugenVerletzungException(grund), ct);
         }
@@ -207,27 +241,29 @@ public class KontrolleingriffService : IKontrolleingriffService
 
         db.AuditLogEintraege.Add(new AuditLogEintrag
         {
+            Zeitstempel = JetztUtc,
             Benutzer = aktueller.Anzeigename,
             BenutzerKennung = aktueller.Kennung.Wert,
             Kategorie = AuditKategorie.Kontrolleingriff,
-            Aktion = "Kontrolleingriff abgelehnt",
+            Aktion = aktion,
             Zielobjekt = zielobjekt,
             AlterWert = vorherigerStatus.ToString(),
             NeuerWert = "Abgelehnt",
             Begruendung = begruendung
         });
 
-        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, "Kontrolleingriff abgelehnt", zielobjekt, ct);
+        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, aktion, zielobjekt, ct);
     }
 
     public async Task<KontrolleingriffAnforderung> ZurueckziehenAsync(int anforderungId, CancellationToken ct = default)
     {
+        const string aktion = "Kontrolleingriff zurückgezogen";
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         var aktueller = _benutzerKontext.AktuellerBenutzer;
 
         if (!_benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffAnfordern))
         {
-            throw await VerweigereAsync(db, "Kontrolleingriff zurückgezogen", $"Anforderung #{anforderungId}",
+            throw await VerweigereAsync(db, aktion, $"Anforderung #{anforderungId}",
                 "Keine Berechtigung, einen Kontrolleingriff anzufordern bzw. zurückzuziehen.",
                 grund => new NichtBerechtigtException(grund), ct);
         }
@@ -237,16 +273,16 @@ public class KontrolleingriffService : IKontrolleingriffService
 
         // Bewusst keine Vier-Augen-Prüfung: Zurückziehen ist die Rücknahme der
         // eigenen, noch nicht entschiedenen Anforderung, kein Freigeben/Ablehnen.
-        if (!string.Equals(anforderung.AngefordertVonKennung, aktueller.Kennung.Wert, StringComparison.Ordinal))
+        if (!IstEigene(anforderung, aktueller))
         {
-            throw await VerweigereAsync(db, "Kontrolleingriff zurückgezogen", zielobjekt,
+            throw await VerweigereAsync(db, aktion, zielobjekt,
                 "Nur die anfordernde Person selbst darf ihre eigene Anforderung zurückziehen.",
                 grund => new NichtBerechtigtException(grund), ct);
         }
 
-        if (anforderung.Status is not (KontrolleingriffStatus.Angefordert or KontrolleingriffStatus.ZeugeAngefragt))
+        if (!KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.Zurueckziehen, anforderung.Status))
         {
-            throw await VerweigereAsync(db, "Kontrolleingriff zurückgezogen", zielobjekt,
+            throw await VerweigereAsync(db, aktion, zielobjekt,
                 $"Anforderung #{anforderungId} ist nicht mehr offen (Status {anforderung.Status}) und kann nicht mehr zurückgezogen werden.",
                 grund => new InvalidOperationException(grund), ct);
         }
@@ -256,26 +292,28 @@ public class KontrolleingriffService : IKontrolleingriffService
 
         db.AuditLogEintraege.Add(new AuditLogEintrag
         {
+            Zeitstempel = JetztUtc,
             Benutzer = aktueller.Anzeigename,
             BenutzerKennung = aktueller.Kennung.Wert,
             Kategorie = AuditKategorie.Kontrolleingriff,
-            Aktion = "Kontrolleingriff zurückgezogen",
+            Aktion = aktion,
             Zielobjekt = zielobjekt,
             AlterWert = vorherigerStatus.ToString(),
             NeuerWert = "Zurückgezogen"
         });
 
-        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, "Kontrolleingriff zurückgezogen", zielobjekt, ct);
+        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, aktion, zielobjekt, ct);
     }
 
     public async Task<KontrolleingriffAnforderung> FreigabeMitZeugeAnfordernAsync(int anforderungId, string ausnahmeGrund, CancellationToken ct = default)
     {
+        const string aktion = "Freigabe mit Zeuge angefordert";
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         var aktueller = _benutzerKontext.AktuellerBenutzer;
 
         if (!_benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffFreigeben))
         {
-            throw await VerweigereAsync(db, "Freigabe mit Zeuge angefordert", $"Anforderung #{anforderungId}",
+            throw await VerweigereAsync(db, aktion, $"Anforderung #{anforderungId}",
                 "Keine Berechtigung zum Freigeben; nur Instandhaltung darf den Zeugenpfad nutzen.",
                 grund => new NichtBerechtigtException(grund), ct);
         }
@@ -283,16 +321,16 @@ public class KontrolleingriffService : IKontrolleingriffService
         var anforderung = await LadeAsync(db, anforderungId, ct);
         var zielobjekt = $"Maschine #{anforderung.MaschineId}";
 
-        if (!string.Equals(anforderung.AngefordertVonKennung, aktueller.Kennung.Wert, StringComparison.Ordinal))
+        if (!IstEigene(anforderung, aktueller))
         {
-            throw await VerweigereAsync(db, "Freigabe mit Zeuge angefordert", zielobjekt,
+            throw await VerweigereAsync(db, aktion, zielobjekt,
                 "Der Zeugenpfad gilt nur für die Selbstfreigabe der eigenen Anforderung.",
                 grund => new VierAugenVerletzungException(grund), ct);
         }
 
-        if (anforderung.Status != KontrolleingriffStatus.Angefordert)
+        if (!KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.FreigabeMitZeugeAnfordern, anforderung.Status))
         {
-            throw await VerweigereAsync(db, "Freigabe mit Zeuge angefordert", zielobjekt,
+            throw await VerweigereAsync(db, aktion, zielobjekt,
                 $"Anforderung #{anforderungId} ist nicht mehr im Status 'Angefordert' (aktuell: {anforderung.Status}).",
                 grund => new InvalidOperationException(grund), ct);
         }
@@ -305,14 +343,14 @@ public class KontrolleingriffService : IKontrolleingriffService
 
         if (getrimmterGrund.Length < MindestlaengeAusnahmeGrund)
         {
-            throw await VerweigereAsync(db, "Freigabe mit Zeuge angefordert", zielobjekt,
+            throw await VerweigereAsync(db, aktion, zielobjekt,
                 $"Für die Freigabe mit Zeuge ist ein Grund mit mindestens {MindestlaengeAusnahmeGrund} Zeichen Pflicht (z. B. 'Alleinbesetzung').",
                 grund => new VierAugenVerletzungException(grund), ct);
         }
 
         if (getrimmterGrund.Length > MaxLaengeText)
         {
-            throw await VerweigereAsync(db, "Freigabe mit Zeuge angefordert", zielobjekt,
+            throw await VerweigereAsync(db, aktion, zielobjekt,
                 $"Der Grund für die Freigabe mit Zeuge darf höchstens {MaxLaengeText} Zeichen lang sein.",
                 grund => new VierAugenVerletzungException(grund), ct);
         }
@@ -322,25 +360,27 @@ public class KontrolleingriffService : IKontrolleingriffService
 
         db.AuditLogEintraege.Add(new AuditLogEintrag
         {
+            Zeitstempel = JetztUtc,
             Benutzer = aktueller.Anzeigename,
             BenutzerKennung = aktueller.Kennung.Wert,
             Kategorie = AuditKategorie.Kontrolleingriff,
-            Aktion = "Freigabe mit Zeuge angefordert",
+            Aktion = aktion,
             Zielobjekt = zielobjekt,
             Begruendung = getrimmterGrund
         });
 
-        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, "Freigabe mit Zeuge angefordert", zielobjekt, ct);
+        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, aktion, zielobjekt, ct);
     }
 
     public async Task<KontrolleingriffAnforderung> AlsZeugeBestaetigenAsync(int anforderungId, CancellationToken ct = default)
     {
+        const string aktion = "Als Zeuge bestätigt";
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         var aktueller = _benutzerKontext.AktuellerBenutzer;
 
         if (!_benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffAlsZeugeBestaetigen))
         {
-            throw await VerweigereAsync(db, "Als Zeuge bestätigt", $"Anforderung #{anforderungId}",
+            throw await VerweigereAsync(db, aktion, $"Anforderung #{anforderungId}",
                 "Keine Berechtigung, als Zeuge zu bestätigen (nur Schichtleitung).",
                 grund => new NichtBerechtigtException(grund), ct);
         }
@@ -348,42 +388,47 @@ public class KontrolleingriffService : IKontrolleingriffService
         var anforderung = await LadeAsync(db, anforderungId, ct);
         var zielobjekt = $"Maschine #{anforderung.MaschineId}";
 
-        if (anforderung.Status != KontrolleingriffStatus.ZeugeAngefragt)
+        if (!KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.AlsZeugeBestaetigen, anforderung.Status))
         {
-            throw await VerweigereAsync(db, "Als Zeuge bestätigt", zielobjekt,
+            throw await VerweigereAsync(db, aktion, zielobjekt,
                 $"Keine offene Zeugenanfrage (aktueller Status: {anforderung.Status}).",
                 grund => new InvalidOperationException(grund), ct);
         }
 
-        if (string.Equals(anforderung.AngefordertVonKennung, aktueller.Kennung.Wert, StringComparison.Ordinal))
+        if (IstEigene(anforderung, aktueller))
         {
-            throw await VerweigereAsync(db, "Als Zeuge bestätigt", zielobjekt,
-                "Der Zeuge muss eine dritte, von der anfordernden Person verschiedene Person sein.",
+            throw await VerweigereAsync(db, aktion, zielobjekt,
+                "Der Zeuge muss eine andere Person sein als die anfordernde und freigebende Person.",
                 grund => new VierAugenVerletzungException(grund), ct);
         }
 
+        var jetzt = JetztUtc;
         anforderung.Status = KontrolleingriffStatus.ZeugeBestaetigt;
         anforderung.ZeugeKennung = aktueller.Kennung.Wert;
         anforderung.ZeugeAnzeigename = aktueller.Anzeigename;
-        anforderung.ZeugeBestaetigtAm = DateTime.UtcNow;
+        anforderung.ZeugeBestaetigtAm = jetzt;
 
         db.AuditLogEintraege.Add(new AuditLogEintrag
         {
+            Zeitstempel = jetzt,
             Benutzer = aktueller.Anzeigename,
             BenutzerKennung = aktueller.Kennung.Wert,
             Kategorie = AuditKategorie.ZeugeBestaetigt,
-            Aktion = "Als Zeuge bestätigt",
+            Aktion = aktion,
             Zielobjekt = zielobjekt,
             Begruendung = anforderung.AusnahmeGrund
         });
 
-        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, "Als Zeuge bestätigt", zielobjekt, ct);
+        return await SpeichereMitGleichzeitigkeitsschutzAsync(db, anforderung, aktion, zielobjekt, ct);
     }
 
     public async Task<IReadOnlyList<KontrolleingriffAnforderung>> GetOffeneAnforderungenAsync(CancellationToken ct = default)
     {
+        await _lesezugriffPruefer.PruefeAsync("Kontrolleingriff-Anforderungen", ct, LeseBerechtigungen);
+
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         return await db.KontrolleingriffAnforderungen
+            .AsNoTracking()
             .Where(a => a.Status == KontrolleingriffStatus.Angefordert
                 || a.Status == KontrolleingriffStatus.ZeugeAngefragt
                 || a.Status == KontrolleingriffStatus.ZeugeBestaetigt)
@@ -393,15 +438,19 @@ public class KontrolleingriffService : IKontrolleingriffService
 
     public async Task<IReadOnlyList<KontrolleingriffAnforderung>> GetAlleAnforderungenAsync(int maxAnzahl = 100, CancellationToken ct = default)
     {
+        await _lesezugriffPruefer.PruefeAsync("Kontrolleingriff-Anforderungen", ct, LeseBerechtigungen);
+        Lesegrenzen.PruefeMaxAnzahl(maxAnzahl);
+
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         return await db.KontrolleingriffAnforderungen
+            .AsNoTracking()
             .OrderByDescending(a => a.AngefordertAm)
             .Take(maxAnzahl)
             .ToListAsync(ct);
     }
 
-    private static bool IstAbgeschlossen(KontrolleingriffStatus status) =>
-        status is KontrolleingriffStatus.Freigegeben or KontrolleingriffStatus.Abgelehnt or KontrolleingriffStatus.Zurueckgezogen;
+    private static bool IstEigene(KontrolleingriffAnforderung anforderung, Benutzer benutzer) =>
+        string.Equals(anforderung.AngefordertVonKennung, benutzer.Kennung.Wert, StringComparison.Ordinal);
 
     /// <summary>
     /// Lädt die Anforderung erst, NACHDEM die aufrufende Methode die
@@ -450,20 +499,9 @@ public class KontrolleingriffService : IKontrolleingriffService
                 $"Anforderung #{anforderung.Id} wurde zwischenzeitlich von einer anderen Aktion geändert " +
                 "(gleichzeitiger Zugriff); diese Aktion wurde nicht ausgeführt. Bitte neu laden und erneut versuchen.";
 
-            var aktueller = _benutzerKontext.AktuellerBenutzer;
             await using var auditDb = await _dbContextFactory.CreateDbContextAsync(ct);
-            auditDb.AuditLogEintraege.Add(new AuditLogEintrag
-            {
-                Benutzer = aktueller.Anzeigename,
-                BenutzerKennung = aktueller.Kennung.Wert,
-                Kategorie = AuditKategorie.ZugriffVerweigert,
-                Aktion = aktion,
-                Zielobjekt = zielobjekt,
-                Begruendung = grund
-            });
-            await auditDb.SaveChangesAsync(ct);
-
-            throw new GleichzeitigkeitskonfliktException(grund);
+            throw await VerweigereAsync(auditDb, aktion, zielobjekt, grund,
+                g => new GleichzeitigkeitskonfliktException(g), ct);
         }
     }
 
@@ -471,7 +509,10 @@ public class KontrolleingriffService : IKontrolleingriffService
     /// Schreibt einen <see cref="AuditKategorie.ZugriffVerweigert"/>-Eintrag
     /// über denselben <paramref name="db"/>-Kontext und speichert ihn sofort,
     /// damit die Verweigerung auch dann sicher protokolliert ist, wenn direkt
-    /// danach die zurückgegebene Ausnahme geworfen wird.
+    /// danach die zurückgegebene Ausnahme geworfen wird. Scheitert das
+    /// Speichern, bleibt die Aktion trotzdem verweigert: Der Fehler geht als
+    /// Error ins Log, und statt der fachlichen Ausnahme kommt eine
+    /// <see cref="AuditSchreibfehlerException"/> mit verständlicher Meldung.
     /// </summary>
     private async Task<Exception> VerweigereAsync(
         AppDbContext db,
@@ -483,16 +524,27 @@ public class KontrolleingriffService : IKontrolleingriffService
     {
         var aktueller = _benutzerKontext.AktuellerBenutzer;
 
-        db.AuditLogEintraege.Add(new AuditLogEintrag
+        try
         {
-            Benutzer = aktueller.Anzeigename,
-            BenutzerKennung = aktueller.Kennung.Wert,
-            Kategorie = AuditKategorie.ZugriffVerweigert,
-            Aktion = aktion,
-            Zielobjekt = zielobjekt,
-            Begruendung = grund
-        });
-        await db.SaveChangesAsync(ct);
+            db.AuditLogEintraege.Add(new AuditLogEintrag
+            {
+                Zeitstempel = JetztUtc,
+                Benutzer = aktueller.Anzeigename,
+                BenutzerKennung = aktueller.Kennung.Wert,
+                Kategorie = AuditKategorie.ZugriffVerweigert,
+                Aktion = aktion,
+                Zielobjekt = zielobjekt,
+                Begruendung = grund
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Verweigerung '{Aktion}' ({Zielobjekt}) von {Kennung} konnte nicht im Audit-Log gespeichert werden. Grund der Verweigerung: {Grund}",
+                aktion, zielobjekt, aktueller.Kennung.Wert, grund);
+            return new AuditSchreibfehlerException(grund, ex);
+        }
 
         return ausnahmeErzeugen(grund);
     }

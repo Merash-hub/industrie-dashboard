@@ -1,3 +1,4 @@
+using IndustrieDashboard.Core.Enums;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace IndustrieDashboard.Shared.Modules;
@@ -18,6 +19,15 @@ public interface IAppModule
 
     /// <summary>Reihenfolge in der Navigationsleiste (aufsteigend).</summary>
     int Reihenfolge { get; }
+
+    /// <summary>
+    /// Berechtigungen, von denen der Benutzer MINDESTENS EINE haben muss, damit
+    /// das Modul in der Navigation erscheint und geöffnet werden kann. Eine
+    /// leere Menge bedeutet: nie sichtbar (fail closed). Welche Rolle welche
+    /// Berechtigung hat, steht weiterhin nur in <c>RollenBerechtigungen</c>.
+    /// Die Dienste prüfen beim Lesen zusätzlich selbst.
+    /// </summary>
+    IReadOnlySet<Berechtigung> AnzeigeBerechtigungen { get; }
 
     void RegisterServices(IServiceCollection services);
 

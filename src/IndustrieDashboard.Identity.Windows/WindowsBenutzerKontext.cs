@@ -16,6 +16,9 @@ namespace IndustrieDashboard.Identity.Windows;
 /// Gruppenmitgliedschaft wirken erst nach einem Neustart der Anwendung.
 /// Deshalb wechselt der Benutzer hier nie zur Laufzeit: <see cref="BenutzerGewechselt"/>
 /// wird nie ausgelöst.
+///
+/// Braucht zum Protokollieren der Anmeldung nur <see cref="IAuditLogSchreiber"/>
+/// (ohne Rechteprüfung) - nicht den Leser, der selbst vom Benutzerkontext abhängt.
 /// </summary>
 public sealed class WindowsBenutzerKontext : IBenutzerKontext
 {
@@ -30,6 +33,13 @@ public sealed class WindowsBenutzerKontext : IBenutzerKontext
     /// </summary>
     public IReadOnlyList<RollenErmittlungsDetail> Rollenermittlung { get; }
 
+    /// <summary>
+    /// Mindestens eine konfigurierte Gruppe ließ sich nicht auflösen (oder war
+    /// zu breit). Dann fehlt dem Benutzer womöglich eine Rolle, die er haben
+    /// sollte - anders als "keine Rolle", wo alles fehlerfrei geprüft wurde.
+    /// </summary>
+    public bool RollenermittlungFehlerhaft => Rollenermittlung.Any(d => d.IstAufloesungsfehler);
+
     public event EventHandler? BenutzerGewechselt
     {
         add { }
@@ -40,14 +50,14 @@ public sealed class WindowsBenutzerKontext : IBenutzerKontext
         Benutzer aktuellerBenutzer,
         IGruppenPruefer gruppenPruefer,
         RollenGruppenOptions rollenGruppen,
-        IAuditLogService auditLogService,
+        IAuditLogSchreiber auditLogSchreiber,
         ILogger<WindowsBenutzerKontext> logger)
     {
         AktuellerBenutzer = aktuellerBenutzer;
         Rollenermittlung = ErmittleRollenDetails(gruppenPruefer, rollenGruppen, logger);
         Rollen = Rollenermittlung.Where(d => d.Vergeben).Select(d => d.Rolle).ToHashSet();
 
-        ProtokolliereAnmeldungAsync(auditLogService).GetAwaiter().GetResult();
+        ProtokolliereAnmeldungAsync(auditLogSchreiber).GetAwaiter().GetResult();
     }
 
     public bool HatBerechtigung(Berechtigung berechtigung) => RollenBerechtigungen.Hat(Rollen, berechtigung);
@@ -63,7 +73,7 @@ public sealed class WindowsBenutzerKontext : IBenutzerKontext
     /// </summary>
     public static WindowsBenutzerKontext AusAktuellerAnmeldung(
         RollenGruppenOptions rollenGruppen,
-        IAuditLogService auditLogService,
+        IAuditLogSchreiber auditLogSchreiber,
         ILogger<WindowsBenutzerKontext> logger)
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -72,7 +82,17 @@ public sealed class WindowsBenutzerKontext : IBenutzerKontext
 
         var benutzer = new Benutzer(new BenutzerKennung(sid), identity.Name);
         var gruppenPruefer = new WindowsGruppenPruefer(identity);
-        return new WindowsBenutzerKontext(benutzer, gruppenPruefer, rollenGruppen, auditLogService, logger);
+        return new WindowsBenutzerKontext(benutzer, gruppenPruefer, rollenGruppen, auditLogSchreiber, logger);
+    }
+
+    /// <summary>
+    /// Ob ein Gruppenname qualifiziert ist (<c>DOMÄNE\Gruppe</c> bzw.
+    /// <c>RECHNER\Gruppe</c>). Nur qualifizierte Namen sind eindeutig.
+    /// </summary>
+    public static bool IstQualifiziert(string gruppenname)
+    {
+        var trenner = gruppenname.IndexOf('\\');
+        return trenner > 0 && trenner < gruppenname.Length - 1;
     }
 
     private static IReadOnlyList<RollenErmittlungsDetail> ErmittleRollenDetails(
@@ -88,23 +108,35 @@ public sealed class WindowsBenutzerKontext : IBenutzerKontext
                 continue;
             }
 
-            if (gruppenPruefer.IstMitglied(gruppenname, out var aufloesungsFehler))
+            if (!IstQualifiziert(gruppenname))
             {
-                details.Add(new RollenErmittlungsDetail(rolle, gruppenname, true, null));
+                // Nicht verboten (bestehende Installationen laufen weiter), aber
+                // mehrdeutig: Windows sucht den Namen selbst, eine gleichnamige
+                // Gruppe an anderer Stelle könnte gemeint sein.
+                logger.LogWarning(
+                    "Windows-Gruppe '{Gruppenname}' für Rolle {Rolle} ist nicht qualifiziert. Empfohlen: 'DOMÄNE\\Gruppe' bzw. 'RECHNER\\Gruppe', damit der Name eindeutig ist.",
+                    gruppenname, rolle);
             }
-            else if (aufloesungsFehler is not null)
+
+            var ergebnis = gruppenPruefer.Pruefe(gruppenname);
+
+            if (ergebnis.IstMitglied)
+            {
+                details.Add(new RollenErmittlungsDetail(rolle, gruppenname, true, null, ergebnis.GruppenSid));
+            }
+            else if (ergebnis.Aufloesungsfehler is not null)
             {
                 // Fail closed: Eine nicht aufloesbare (oder zu breite) Gruppe
                 // vergibt die Rolle nicht, sie wird nur protokolliert -
                 // niemals "im Zweifel erlauben".
                 logger.LogWarning(
                     "Windows-Gruppe '{Gruppenname}' für Rolle {Rolle} konnte nicht aufgelöst werden ({Grund}); die Rolle wird nicht vergeben.",
-                    gruppenname, rolle, aufloesungsFehler);
-                details.Add(new RollenErmittlungsDetail(rolle, gruppenname, false, aufloesungsFehler));
+                    gruppenname, rolle, ergebnis.Aufloesungsfehler);
+                details.Add(new RollenErmittlungsDetail(rolle, gruppenname, false, ergebnis.Aufloesungsfehler, ergebnis.GruppenSid, IstAufloesungsfehler: true));
             }
             else
             {
-                details.Add(new RollenErmittlungsDetail(rolle, gruppenname, false, "Keine Mitgliedschaft"));
+                details.Add(new RollenErmittlungsDetail(rolle, gruppenname, false, "Keine Mitgliedschaft", ergebnis.GruppenSid));
             }
         }
 
@@ -114,19 +146,20 @@ public sealed class WindowsBenutzerKontext : IBenutzerKontext
     /// <summary>
     /// Schreibt einen Audit-Eintrag der Kategorie <see cref="AuditKategorie.Anmeldung"/>
     /// mit Kennung, Anzeigename, vergebenen Rollen und je Rolle dem konfigurierten
-    /// Gruppennamen samt Auflösungsergebnis - nicht aufgelöste Gruppen gesondert
-    /// vermerkt (Härtung, auf Wunsch von Steven).
+    /// Gruppennamen, der aufgelösten Gruppen-SID und dem Auflösungsergebnis. Die
+    /// SID macht nachvollziehbar, wenn ein Gruppenname in der Konfiguration auf
+    /// eine andere Gruppe umgeleitet wurde.
     /// </summary>
-    private async Task ProtokolliereAnmeldungAsync(IAuditLogService auditLogService)
+    private async Task ProtokolliereAnmeldungAsync(IAuditLogSchreiber auditLogSchreiber)
     {
         var vergebeneRollen = Rollenermittlung.Where(d => d.Vergeben).Select(d => d.Rolle.ToString()).ToList();
-        var nichtAufgeloest = Rollenermittlung.Where(d => !d.Vergeben && d.Grund is not null && d.Gruppenname is not null).ToList();
 
         var zeilen = Rollenermittlung.Select(d => d.Gruppenname is null
             ? $"{d.Rolle}: keine Gruppe konfiguriert"
-            : $"{d.Rolle}: Gruppe '{d.Gruppenname}' - {(d.Vergeben ? "aufgelöst, Rolle vergeben" : $"NICHT vergeben ({d.Grund})")}");
+            : $"{d.Rolle}: Gruppe '{d.Gruppenname}' (SID {d.GruppenSid ?? "nicht aufgelöst"}) - " +
+              (d.Vergeben ? "Rolle vergeben" : $"NICHT vergeben ({d.Grund})"));
 
-        await auditLogService.ProtokolliereAsync(new AuditLogEintrag
+        await auditLogSchreiber.ProtokolliereAsync(new AuditLogEintrag
         {
             Benutzer = AktuellerBenutzer.Anzeigename,
             BenutzerKennung = AktuellerBenutzer.Kennung.Wert,
@@ -139,5 +172,14 @@ public sealed class WindowsBenutzerKontext : IBenutzerKontext
     }
 }
 
-/// <summary>Ergebnis der Rollenermittlung für eine einzelne Rolle (siehe <see cref="WindowsBenutzerKontext.Rollenermittlung"/>).</summary>
-public sealed record RollenErmittlungsDetail(Rolle Rolle, string? Gruppenname, bool Vergeben, string? Grund);
+/// <summary>
+/// Ergebnis der Rollenermittlung für eine einzelne Rolle (siehe <see cref="WindowsBenutzerKontext.Rollenermittlung"/>).
+/// <see cref="IstAufloesungsfehler"/> unterscheidet "Gruppe nicht auflösbar/zu breit" von "kein Mitglied".
+/// </summary>
+public sealed record RollenErmittlungsDetail(
+    Rolle Rolle,
+    string? Gruppenname,
+    bool Vergeben,
+    string? Grund,
+    string? GruppenSid = null,
+    bool IstAufloesungsfehler = false);

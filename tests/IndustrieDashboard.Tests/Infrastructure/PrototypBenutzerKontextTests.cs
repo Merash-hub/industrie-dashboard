@@ -115,7 +115,7 @@ public class PrototypBenutzerKontextTests
         Assert.Empty(audit.Eintraege);
     }
 
-    private sealed class FakeAuditLogService : IAuditLogService
+    private sealed class FakeAuditLogService : IAuditLogSchreiber
     {
         public List<AuditLogEintrag> Eintraege { get; } = new();
 
@@ -124,8 +124,5 @@ public class PrototypBenutzerKontextTests
             Eintraege.Add(eintrag);
             return Task.CompletedTask;
         }
-
-        public Task<IReadOnlyList<AuditLogEintrag>> GetEintraegeAsync(int maxAnzahl = 200, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<AuditLogEintrag>>(Eintraege.AsReadOnly());
     }
 }

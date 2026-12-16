@@ -8,7 +8,11 @@ namespace IndustrieDashboard.Core.Interfaces;
 /// sich ausschließlich aus dem injizierten <see cref="IBenutzerKontext"/> -
 /// nicht aus einem von außen übergebenen Namen -, damit die Prüfung im Dienst
 /// nicht durch die Oberfläche umgangen werden kann. Jede Zustandsänderung wie
-/// jede Verweigerung wird im Audit-Log festgehalten.
+/// jede Verweigerung wird im Audit-Log festgehalten. Auch das Lesen ist
+/// geschützt: nur mit mindestens einem der Kontrolleingriff-Rechte.
+///
+/// Regel: Jede neue Methode hier braucht eine Rechteprüfung im Dienst und einen
+/// Eintrag in der Rechte-Testmatrix (<c>tests/.../Sicherheit/RechteMatrixTests.cs</c>).
 /// </summary>
 public interface IKontrolleingriffService
 {
@@ -47,14 +51,18 @@ public interface IKontrolleingriffService
     Task<KontrolleingriffAnforderung> FreigabeMitZeugeAnfordernAsync(int anforderungId, string ausnahmeGrund, CancellationToken ct = default);
 
     /// <summary>
-    /// Zeugenpfad, zweiter Schritt: Bestätigung durch eine dritte, von der
-    /// anfordernden Person verschiedene Person mit der Berechtigung
+    /// Zeugenpfad, zweiter Schritt: Bestätigung durch eine andere Person als
+    /// die anfordernde/freigebende, mit der Berechtigung
     /// <see cref="Enums.Berechtigung.KontrolleingriffAlsZeugeBestaetigen"/> (Schichtleitung).
     /// </summary>
     Task<KontrolleingriffAnforderung> AlsZeugeBestaetigenAsync(int anforderungId, CancellationToken ct = default);
 
+    /// <summary>Nur mit mindestens einem Kontrolleingriff-Recht (Anfordern, Freigeben, Ablehnen, AlsZeugeBestaetigen).</summary>
     Task<IReadOnlyList<KontrolleingriffAnforderung>> GetOffeneAnforderungenAsync(CancellationToken ct = default);
 
-    /// <summary>Liefert alle Anforderungen, absteigend nach <see cref="KontrolleingriffAnforderung.AngefordertAm"/>.</summary>
+    /// <summary>
+    /// Liefert alle Anforderungen, absteigend nach <see cref="KontrolleingriffAnforderung.AngefordertAm"/>.
+    /// Rechte wie <see cref="GetOffeneAnforderungenAsync"/>; <paramref name="maxAnzahl"/> muss zwischen 1 und 500 liegen.
+    /// </summary>
     Task<IReadOnlyList<KontrolleingriffAnforderung>> GetAlleAnforderungenAsync(int maxAnzahl = 100, CancellationToken ct = default);
 }

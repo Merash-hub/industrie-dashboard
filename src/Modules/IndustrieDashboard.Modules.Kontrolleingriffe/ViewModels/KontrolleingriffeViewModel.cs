@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using IndustrieDashboard.Core.Enums;
 using IndustrieDashboard.Core.Interfaces;
 using IndustrieDashboard.Core.Models;
 using IndustrieDashboard.Shared.Events;
@@ -10,14 +11,27 @@ namespace IndustrieDashboard.Modules.Kontrolleingriffe.ViewModels;
 /// ViewModel des Kontrolleingriffe-Moduls: Anfordern/Zurückziehen,
 /// Freigabe/Ablehnung nach dem Vier-Augen-Prinzip, der Zeugenpfad bei
 /// Alleinbesetzung der Instandhaltung (Spezifikation A6) sowie Einsicht in
-/// den vollständigen Audit-Trail.
+/// den Audit-Trail.
+///
+/// Leserechte: Die Anforderungen werden nur mit einem Kontrolleingriff-Recht
+/// geladen, der Audit-Trail nur mit <see cref="Berechtigung.AuditLogLesen"/>.
+/// Ohne Recht wird der Dienst gar nicht erst gefragt (keine Verweigerungs-
+/// Einträge bei jeder Aktualisierung); die Dienste prüfen trotzdem selbst.
 /// </summary>
 public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
 {
     private const int MaxAuditEintraege = 100;
 
+    private static readonly Berechtigung[] AnforderungsBerechtigungen =
+    {
+        Berechtigung.KontrolleingriffAnfordern,
+        Berechtigung.KontrolleingriffFreigeben,
+        Berechtigung.KontrolleingriffAblehnen,
+        Berechtigung.KontrolleingriffAlsZeugeBestaetigen
+    };
+
     private readonly IKontrolleingriffService _kontrolleingriffService;
-    private readonly IAuditLogService _auditLogService;
+    private readonly IAuditLogLeser _auditLogLeser;
     private readonly IBenutzerKontext _benutzerKontext;
     private readonly IBenutzerWechsel? _benutzerWechsel;
     private readonly IEventAggregator _eventAggregator;
@@ -26,21 +40,24 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
     private AnforderungViewModel? _ausgewaehlteAnforderung;
     private string _statusMeldung = string.Empty;
     private bool _initialisiert;
+    private bool _darfAnforderungenSehen;
+    private bool _darfAuditSehen;
 
     public KontrolleingriffeViewModel(
         IKontrolleingriffService kontrolleingriffService,
-        IAuditLogService auditLogService,
+        IAuditLogLeser auditLogLeser,
         IBenutzerKontext benutzerKontext,
         IEventAggregator eventAggregator,
         IBenutzerWechsel? benutzerWechsel = null)
     {
         _kontrolleingriffService = kontrolleingriffService;
-        _auditLogService = auditLogService;
+        _auditLogLeser = auditLogLeser;
         _benutzerKontext = benutzerKontext;
         _benutzerWechsel = benutzerWechsel;
         _eventAggregator = eventAggregator;
 
         _aktuellerBenutzer = _benutzerKontext.AktuellerBenutzer.Anzeigename;
+        AktualisiereRechte();
 
         FreigebenCommand = new AsyncRelayCommand(FreigebenAsync, p => p is AnforderungViewModel);
         AblehnenCommand = new AsyncRelayCommand(AblehnenAsync, p => p is AnforderungViewModel);
@@ -96,9 +113,39 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _statusMeldung, value);
     }
 
+    /// <summary>Mindestens ein Kontrolleingriff-Recht: Bereich "Offene Anforderungen" wird geladen und angezeigt.</summary>
+    public bool DarfAnforderungenSehen
+    {
+        get => _darfAnforderungenSehen;
+        private set
+        {
+            if (SetProperty(ref _darfAnforderungenSehen, value))
+            {
+                OnPropertyChanged(nameof(KeineAnforderungsBerechtigung));
+            }
+        }
+    }
+
+    public bool KeineAnforderungsBerechtigung => !DarfAnforderungenSehen;
+
+    /// <summary>Nur mit <see cref="Berechtigung.AuditLogLesen"/>: Bereich "Audit-Trail" wird geladen und angezeigt.</summary>
+    public bool DarfAuditSehen
+    {
+        get => _darfAuditSehen;
+        private set
+        {
+            if (SetProperty(ref _darfAuditSehen, value))
+            {
+                OnPropertyChanged(nameof(KeineAuditBerechtigung));
+            }
+        }
+    }
+
+    public bool KeineAuditBerechtigung => !DarfAuditSehen;
+
     public bool OffeneAnforderungenVorhanden => OffeneAnforderungen.Count > 0;
 
-    public bool KeineOffenenAnforderungen => OffeneAnforderungen.Count == 0;
+    public bool KeineOffenenAnforderungen => DarfAnforderungenSehen && OffeneAnforderungen.Count == 0;
 
     public AsyncRelayCommand FreigebenCommand { get; }
 
@@ -126,25 +173,38 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
 
     private async Task AktualisierenAsync() => await LadenAsync();
 
-    private async Task LadenAsync()
+    private void AktualisiereRechte()
     {
-        var offene = await _kontrolleingriffService.GetOffeneAnforderungenAsync();
+        DarfAnforderungenSehen = AnforderungsBerechtigungen.Any(_benutzerKontext.HatBerechtigung);
+        DarfAuditSehen = _benutzerKontext.HatBerechtigung(Berechtigung.AuditLogLesen);
+    }
+
+    /// <summary>Lädt jeden Bereich nur mit seinem Recht; ohne Recht wird der Bereich geleert.</summary>
+    public async Task LadenAsync()
+    {
+        AktualisiereRechte();
 
         OffeneAnforderungen.Clear();
-        foreach (var anforderung in offene.OrderByDescending(a => a.AngefordertAm))
+        if (DarfAnforderungenSehen)
         {
-            OffeneAnforderungen.Add(new AnforderungViewModel(anforderung, _benutzerKontext));
+            var offene = await _kontrolleingriffService.GetOffeneAnforderungenAsync();
+            foreach (var anforderung in offene.OrderByDescending(a => a.AngefordertAm))
+            {
+                OffeneAnforderungen.Add(new AnforderungViewModel(anforderung, _benutzerKontext));
+            }
         }
 
         OnPropertyChanged(nameof(OffeneAnforderungenVorhanden));
         OnPropertyChanged(nameof(KeineOffenenAnforderungen));
 
-        var audit = await _auditLogService.GetEintraegeAsync(MaxAuditEintraege);
-
         AuditEintraege.Clear();
-        foreach (var eintrag in audit)
+        if (DarfAuditSehen)
         {
-            AuditEintraege.Add(eintrag);
+            var audit = await _auditLogLeser.GetEintraegeAsync(MaxAuditEintraege);
+            foreach (var eintrag in audit)
+            {
+                AuditEintraege.Add(eintrag);
+            }
         }
     }
 
@@ -210,14 +270,22 @@ public class KontrolleingriffeViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private void OnBenutzerGewechselt(object? sender, EventArgs e)
+    /// <summary>
+    /// Prototyp-Benutzerwechsel: Rechte und Daten neu laden, damit z. B. der
+    /// Audit-Trail sofort verschwindet, wenn der neue Benutzer ihn nicht lesen darf.
+    /// </summary>
+    private async void OnBenutzerGewechselt(object? sender, EventArgs e)
     {
         _aktuellerBenutzer = _benutzerKontext.AktuellerBenutzer.Anzeigename;
         OnPropertyChanged(nameof(AktuellerBenutzer));
 
-        foreach (var anforderung in OffeneAnforderungen)
+        try
         {
-            anforderung.Aktualisiere();
+            await LadenAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusMeldung = $"Fehler beim Neuladen nach Benutzerwechsel: {ex.Message}";
         }
     }
 

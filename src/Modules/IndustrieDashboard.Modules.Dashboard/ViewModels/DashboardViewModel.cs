@@ -11,15 +11,23 @@ namespace IndustrieDashboard.Modules.Dashboard.ViewModels;
 
 /// <summary>
 /// ViewModel der Dashboard-Startseite. Zeigt den aktuellen Zustand aller
-/// Maschinen als Kacheln, einen Live-Verlauf der Durchschnittsauslastung und
-/// bietet eine Demo für einen Kontrolleingriff nach dem Vier-Augen-Prinzip.
+/// Maschinen als Kacheln (braucht <see cref="Berechtigung.MaschinenAnsehen"/>),
+/// den Verlauf der Durchschnittsauslastung (eine Auswertung, braucht
+/// <see cref="Berechtigung.AuswertungAnsehen"/>) und bietet "Stopp anfordern"
+/// als Kontrolleingriff nach dem Vier-Augen-Prinzip.
+///
+/// Liest ausschließlich über <see cref="IMaschinenAnzeigeDienst"/>, der die
+/// Rechte selbst prüft. Ohne Recht fragt das ViewModel den Dienst gar nicht
+/// erst (keine Verweigerungs-Einträge bei jedem Takt), sondern zeigt einen Hinweis.
 /// </summary>
 public class DashboardViewModel : ViewModelBase, IDisposable
 {
-    private readonly IMaschinenDatenQuelle _maschinenDatenQuelle;
+    /// <summary>Fester Hinweis neben dem Knopf: Die Anforderung ist kein Not-Halt.</summary>
+    public const string KeinNotHaltHinweis = "Kein Not-Halt. Not-Halt nur an der Maschine.";
+
+    private readonly IMaschinenAnzeigeDienst _anzeigeDienst;
     private readonly IKontrolleingriffService _kontrolleingriffService;
     private readonly IBenutzerKontext _benutzerKontext;
-    private readonly IVerlaufsDienst _verlaufsDienst;
     private readonly IEventAggregator _eventAggregator;
     private readonly ObservableCollection<double> _auslastungsVerlauf = new();
 
@@ -28,16 +36,14 @@ public class DashboardViewModel : ViewModelBase, IDisposable
     private bool _initialisiert;
 
     public DashboardViewModel(
-        IMaschinenDatenQuelle maschinenDatenQuelle,
+        IMaschinenAnzeigeDienst anzeigeDienst,
         IKontrolleingriffService kontrolleingriffService,
         IBenutzerKontext benutzerKontext,
-        IVerlaufsDienst verlaufsDienst,
         IEventAggregator eventAggregator)
     {
-        _maschinenDatenQuelle = maschinenDatenQuelle;
+        _anzeigeDienst = anzeigeDienst;
         _kontrolleingriffService = kontrolleingriffService;
         _benutzerKontext = benutzerKontext;
-        _verlaufsDienst = verlaufsDienst;
         _eventAggregator = eventAggregator;
 
         AuslastungsSerien = new ObservableCollection<ISeries>
@@ -51,13 +57,13 @@ public class DashboardViewModel : ViewModelBase, IDisposable
             }
         };
 
-        KontrolleingriffAnfordernCommand = new AsyncRelayCommand(
-            KontrolleingriffAnfordernAsync,
+        StoppAnfordernCommand = new AsyncRelayCommand(
+            StoppAnfordernAsync,
             () => AusgewaehlteMaschine is not null && DarfKontrolleingriffAnfordern);
 
-        _maschinenDatenQuelle.WertAktualisiert += OnWertAktualisiert;
+        _anzeigeDienst.WertAktualisiert += OnWertAktualisiert;
+        _anzeigeDienst.VerlaufAktualisiert += OnVerlaufAktualisiert;
         _benutzerKontext.BenutzerGewechselt += OnBenutzerGewechselt;
-        _verlaufsDienst.VerlaufAktualisiert += OnVerlaufAktualisiert;
     }
 
     public ObservableCollection<MaschineViewModel> Maschinen { get; } = new();
@@ -71,7 +77,7 @@ public class DashboardViewModel : ViewModelBase, IDisposable
         {
             if (SetProperty(ref _ausgewaehlteMaschine, value))
             {
-                KontrolleingriffAnfordernCommand.RaiseCanExecuteChanged();
+                StoppAnfordernCommand.RaiseCanExecuteChanged();
             }
         }
     }
@@ -82,14 +88,19 @@ public class DashboardViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _statusMeldung, value);
     }
 
+    /// <summary>Verlauf/Mittelwerte sind eine Auswertung: nur mit <see cref="Berechtigung.AuswertungAnsehen"/>.</summary>
+    public bool DarfAuswertungSehen => _benutzerKontext.HatBerechtigung(Berechtigung.AuswertungAnsehen);
+
+    public bool KeineAuswertungsBerechtigung => !DarfAuswertungSehen;
+
     public bool DarfKontrolleingriffAnfordern => _benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffAnfordern);
 
-    /// <summary>Tooltip-Grund, wenn die Schaltfläche wegen fehlender Berechtigung deaktiviert ist (Spezifikation A10).</summary>
-    public string KontrolleingriffAnfordernHinweis => DarfKontrolleingriffAnfordern
-        ? string.Empty
+    /// <summary>Tooltip am Knopf "Stopp anfordern" (Spezifikation A10).</summary>
+    public string StoppAnfordernHinweis => DarfKontrolleingriffAnfordern
+        ? "Fordert einen Stopp der ausgewählten Maschine an. Wirksam erst nach Freigabe durch eine zweite Person. " + KeinNotHaltHinweis
         : "Keine Berechtigung, einen Kontrolleingriff anzufordern.";
 
-    public AsyncRelayCommand KontrolleingriffAnfordernCommand { get; }
+    public AsyncRelayCommand StoppAnfordernCommand { get; }
 
     /// <summary>Wird beim ersten Anzeigen der View aufgerufen (aus dem Code-Behind).</summary>
     public async Task InitialisierenAsync()
@@ -101,22 +112,25 @@ public class DashboardViewModel : ViewModelBase, IDisposable
 
         _initialisiert = true;
 
-        var maschinen = await _maschinenDatenQuelle.GetMaschinenAsync();
-        foreach (var maschine in maschinen)
+        if (_benutzerKontext.HatBerechtigung(Berechtigung.MaschinenAnsehen))
         {
-            Maschinen.Add(new MaschineViewModel(maschine));
+            var maschinen = await _anzeigeDienst.GetMaschinenAsync();
+            foreach (var maschine in maschinen)
+            {
+                Maschinen.Add(new MaschineViewModel(maschine));
+            }
         }
 
         // Start/Stopp der Überwachung und der Verlaufserfassung laufen auf
         // Anwendungsebene (siehe App.xaml.cs) - beides sind geteilte Singleton-
-        // Dienste, die dieses kurzlebige ViewModel nicht steuern darf. Die
-        // Momentaufnahme hier zu lesen genügt, damit ein zweites, nach einem
-        // Modulwechsel neu erzeugtes DashboardViewModel sofort den bisherigen
-        // Verlauf sieht, statt bei null anzufangen (Spezifikation Teil B).
-        AktualisiereVerlaufAusDienst();
+        // Dienste, die dieses kurzlebige ViewModel nicht steuern darf. Den
+        // bisherigen Verlauf hier zu lesen genügt, damit ein zweites, nach
+        // einem Modulwechsel neu erzeugtes DashboardViewModel sofort den
+        // bisherigen Verlauf sieht, statt bei null anzufangen (Spezifikation Teil B).
+        await AktualisiereVerlaufAsync();
     }
 
-    private async Task KontrolleingriffAnfordernAsync()
+    private async Task StoppAnfordernAsync()
     {
         if (AusgewaehlteMaschine is null)
         {
@@ -127,16 +141,16 @@ public class DashboardViewModel : ViewModelBase, IDisposable
         {
             var anforderung = await _kontrolleingriffService.AnfordernAsync(
                 AusgewaehlteMaschine.Id,
-                $"Not-Stopp für '{AusgewaehlteMaschine.Name}' angefordert (Prototyp-Demo)");
+                $"Stopp für '{AusgewaehlteMaschine.Name}' angefordert (Prototyp-Demo, kein Not-Halt)");
 
-            StatusMeldung = $"Kontrolleingriff #{anforderung.Id} angefordert – wartet auf Freigabe durch eine zweite Person (Vier-Augen-Prinzip).";
+            StatusMeldung = $"Stopp angefordert (Kontrolleingriff #{anforderung.Id}) – wartet auf Freigabe durch eine zweite Person (Vier-Augen-Prinzip).";
 
             _eventAggregator.Publish(new KontrolleingriffStatusGeaendertEvent(
                 anforderung.Id, AusgewaehlteMaschine.Id, anforderung.Status));
         }
         catch (Exception ex)
         {
-            StatusMeldung = $"Fehler beim Anfordern des Kontrolleingriffs: {ex.Message}";
+            StatusMeldung = $"Fehler beim Anfordern des Stopps: {ex.Message}";
         }
     }
 
@@ -144,9 +158,6 @@ public class DashboardViewModel : ViewModelBase, IDisposable
     {
         // Der Timer der simulierten Datenquelle läuft auf einem Threadpool-Thread;
         // UI-Updates müssen auf den Dispatcher-Thread der WPF-Anwendung.
-        // Der historische Verlauf kommt nicht mehr von hier, sondern aus dem
-        // geteilten IVerlaufsDienst (siehe OnVerlaufAktualisiert) - dieser Tick
-        // aktualisiert nur noch die aktuelle Kachel der jeweiligen Maschine.
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
             var maschine = Maschinen.FirstOrDefault(m => m.Id == e.MaschineId);
@@ -161,29 +172,57 @@ public class DashboardViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void OnVerlaufAktualisiert(object? sender, EventArgs e)
     {
-        Application.Current?.Dispatcher.BeginInvoke(AktualisiereVerlaufAusDienst);
+        Application.Current?.Dispatcher.BeginInvoke(async () =>
+        {
+            try
+            {
+                await AktualisiereVerlaufAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusMeldung = $"Verlauf konnte nicht aktualisiert werden: {ex.Message}";
+            }
+        });
     }
 
-    private void AktualisiereVerlaufAusDienst()
+    private async Task AktualisiereVerlaufAsync()
     {
+        if (!DarfAuswertungSehen)
+        {
+            _auslastungsVerlauf.Clear();
+            return;
+        }
+
+        var verlauf = await _anzeigeDienst.GetAuslastungsVerlaufAsync();
         _auslastungsVerlauf.Clear();
-        foreach (var punkt in _verlaufsDienst.Momentaufnahme)
+        foreach (var punkt in verlauf)
         {
             _auslastungsVerlauf.Add(Math.Round(punkt.Mittelwert, 1));
         }
     }
 
-    private void OnBenutzerGewechselt(object? sender, EventArgs e)
+    private async void OnBenutzerGewechselt(object? sender, EventArgs e)
     {
         OnPropertyChanged(nameof(DarfKontrolleingriffAnfordern));
-        OnPropertyChanged(nameof(KontrolleingriffAnfordernHinweis));
-        KontrolleingriffAnfordernCommand.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(StoppAnfordernHinweis));
+        OnPropertyChanged(nameof(DarfAuswertungSehen));
+        OnPropertyChanged(nameof(KeineAuswertungsBerechtigung));
+        StoppAnfordernCommand.RaiseCanExecuteChanged();
+
+        try
+        {
+            await AktualisiereVerlaufAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusMeldung = $"Verlauf konnte nicht aktualisiert werden: {ex.Message}";
+        }
     }
 
     public void Dispose()
     {
-        _maschinenDatenQuelle.WertAktualisiert -= OnWertAktualisiert;
+        _anzeigeDienst.WertAktualisiert -= OnWertAktualisiert;
+        _anzeigeDienst.VerlaufAktualisiert -= OnVerlaufAktualisiert;
         _benutzerKontext.BenutzerGewechselt -= OnBenutzerGewechselt;
-        _verlaufsDienst.VerlaufAktualisiert -= OnVerlaufAktualisiert;
     }
 }

@@ -7,7 +7,10 @@ namespace IndustrieDashboard.Identity.Windows;
 /// <see cref="WindowsPrincipal.IsInRole(SecurityIdentifier)"/>. Löst den
 /// Gruppennamen einmalig zu einer SID auf (<see cref="NTAccount.Translate"/>)
 /// - funktioniert auch ohne Domäne mit lokalen Gruppen, z. B.
-/// <c>AX18PRO\Industrie-Instandhaltung</c> (Spezifikation A7).
+/// <c>AX18PRO\Industrie-Instandhaltung</c> (Spezifikation A7). Qualifizierte
+/// Namen (<c>DOMÄNE\Gruppe</c> bzw. <c>RECHNER\Gruppe</c>) sind eindeutig und
+/// werden empfohlen; unqualifizierte Namen löst Windows nach seiner eigenen
+/// Suchreihenfolge auf (siehe Warnung in <see cref="WindowsBenutzerKontext"/>).
 /// </summary>
 public sealed class WindowsGruppenPruefer : IGruppenPruefer
 {
@@ -18,10 +21,8 @@ public sealed class WindowsGruppenPruefer : IGruppenPruefer
         _principal = new WindowsPrincipal(identity);
     }
 
-    public bool IstMitglied(string gruppenname, out string? aufloesungsFehler)
+    public GruppenPruefErgebnis Pruefe(string gruppenname)
     {
-        aufloesungsFehler = null;
-
         try
         {
             var konto = new NTAccount(gruppenname);
@@ -34,11 +35,10 @@ public sealed class WindowsGruppenPruefer : IGruppenPruefer
             // protokolliert.
             if (BreiteSammelgruppenErkennung.IstZuBreit(sid, out var sammelgruppenGrund))
             {
-                aufloesungsFehler = sammelgruppenGrund;
-                return false;
+                return GruppenPruefErgebnis.Fehler(sammelgruppenGrund!, sid.Value);
             }
 
-            return _principal.IsInRole(sid);
+            return new GruppenPruefErgebnis(_principal.IsInRole(sid), sid.Value, null);
         }
         catch (Exception ex)
         {
@@ -46,8 +46,7 @@ public sealed class WindowsGruppenPruefer : IGruppenPruefer
             // gefunden), sondern jede Ausnahme bei der Gruppenaufloesung -
             // die Rolle wird dann nicht vergeben, der Grund steht im Log
             // (siehe WindowsBenutzerKontext), die Anwendung laeuft weiter.
-            aufloesungsFehler = ex.Message;
-            return false;
+            return GruppenPruefErgebnis.Fehler(ex.Message);
         }
     }
 }

@@ -18,7 +18,14 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddPooledDbContextFactory<AppDbContext>(options =>
             options.UseSqlite($"Data Source={sqliteDbPfad}"));
 
-        services.AddSingleton<IAuditLogService, AuditLogService>();
+        services.AddSingleton(TimeProvider.System);
+
+        // Audit-Log: Schreiben ohne Rechteprüfung (braucht schon die Anmeldung,
+        // bevor es einen Benutzerkontext gibt), Lesen nur mit AuditLogLesen.
+        // Getrennt, damit kein Abhängigkeitskreis Benutzerkontext <-> Audit entsteht.
+        services.AddSingleton<IAuditLogSchreiber, AuditLogSchreiber>();
+        services.AddSingleton<LesezugriffPruefer>();
+        services.AddSingleton<IAuditLogLeser, AuditLogLeser>();
         services.AddSingleton<IKontrolleingriffService, KontrolleingriffService>();
 
         // IBenutzerKontext (und ggf. IBenutzerWechsel) werden bewusst NICHT hier
@@ -39,6 +46,10 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton(verlaufsOptionen ?? new VerlaufsOptionen());
         services.AddSingleton<IAuswertungsQuelle, SimulierteAuswertungsQuelle>();
         services.AddSingleton<IVerlaufsDienst, MaschinenVerlaufsDienst>();
+
+        // Gesicherter Lesezugang der Module (Leserechte MaschinenAnsehen /
+        // AuswertungAnsehen); die Überwachung oben läuft unabhängig davon weiter.
+        services.AddSingleton<IMaschinenAnzeigeDienst, MaschinenAnzeigeDienst>();
 
         return services;
     }

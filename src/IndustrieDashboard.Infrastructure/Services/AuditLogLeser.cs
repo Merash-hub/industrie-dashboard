@@ -1,3 +1,4 @@
+using IndustrieDashboard.Core.Enums;
 using IndustrieDashboard.Core.Interfaces;
 using IndustrieDashboard.Core.Models;
 using IndustrieDashboard.Infrastructure.Data;
@@ -5,30 +6,26 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IndustrieDashboard.Infrastructure.Services;
 
-public class AuditLogService : IAuditLogService
+/// <summary>
+/// Liest den Audit-Trail nur mit <see cref="Berechtigung.AuditLogLesen"/>
+/// (fail closed). Reihenfolge: zuerst Berechtigung, dann Eingaben prüfen.
+/// </summary>
+public class AuditLogLeser : IAuditLogLeser
 {
     private readonly IDbContextFactory<AppDbContext> _dbContextFactory;
+    private readonly LesezugriffPruefer _lesezugriffPruefer;
 
-    public AuditLogService(IDbContextFactory<AppDbContext> dbContextFactory)
+    public AuditLogLeser(IDbContextFactory<AppDbContext> dbContextFactory, LesezugriffPruefer lesezugriffPruefer)
     {
         _dbContextFactory = dbContextFactory;
-    }
-
-    public async Task ProtokolliereAsync(AuditLogEintrag eintrag, CancellationToken ct = default)
-    {
-        if (eintrag.Id != 0)
-        {
-            throw new InvalidOperationException(
-                "Audit-Log-Einträge sind unveränderlich: ProtokolliereAsync legt ausschließlich neue Einträge an, kein Wiederverwenden eines bestehenden Eintrags.");
-        }
-
-        await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
-        db.AuditLogEintraege.Add(eintrag);
-        await db.SaveChangesAsync(ct);
+        _lesezugriffPruefer = lesezugriffPruefer;
     }
 
     public async Task<IReadOnlyList<AuditLogEintrag>> GetEintraegeAsync(int maxAnzahl = 200, CancellationToken ct = default)
     {
+        await _lesezugriffPruefer.PruefeAsync("Audit-Log", ct, Berechtigung.AuditLogLesen);
+        Lesegrenzen.PruefeMaxAnzahl(maxAnzahl);
+
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         return await db.AuditLogEintraege
             .AsNoTracking()

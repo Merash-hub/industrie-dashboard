@@ -1,3 +1,4 @@
+using IndustrieDashboard.Core.Enums;
 using IndustrieDashboard.Modules.Dashboard.ViewModels;
 using IndustrieDashboard.Modules.Dashboard.Views;
 using IndustrieDashboard.Shared.Modules;
@@ -16,6 +17,8 @@ public class DashboardModule : IAppModule
     public string IconKind => "ViewDashboard";
 
     public int Reihenfolge => 0;
+
+    public IReadOnlySet<Berechtigung> AnzeigeBerechtigungen { get; } = new HashSet<Berechtigung> { Berechtigung.MaschinenAnsehen };
 
     public void RegisterServices(IServiceCollection services)
     {

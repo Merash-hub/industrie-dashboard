@@ -1,13 +1,12 @@
-using IndustrieDashboard.Core.Autorisierung;
 using IndustrieDashboard.Core.Enums;
 using IndustrieDashboard.Core.Exceptions;
-using IndustrieDashboard.Core.Interfaces;
 using IndustrieDashboard.Core.Models;
 using IndustrieDashboard.Infrastructure.Data;
 using IndustrieDashboard.Infrastructure.Services;
-using Microsoft.Data.Sqlite;
+using IndustrieDashboard.Tests.Hilfen;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using static IndustrieDashboard.Tests.Hilfen.TestBenutzer;
 
 namespace IndustrieDashboard.Tests.Infrastructure;
 
@@ -21,46 +20,21 @@ namespace IndustrieDashboard.Tests.Infrastructure;
 /// </summary>
 public sealed class KontrolleingriffServiceTests : IDisposable
 {
-    private readonly SqliteConnection _verbindung;
+    private readonly DienstUmgebung _umgebung = new();
     private readonly IDbContextFactory<AppDbContext> _dbContextFactory;
-    private readonly TestBenutzerKontext _benutzerKontext;
     private readonly KontrolleingriffService _service;
-
-    private static readonly Benutzer Bediener1 = new(new BenutzerKennung("proto:bediener1"), "Peter Bediener");
-    private static readonly Benutzer Instandhaltung1 = new(new BenutzerKennung("proto:instand1"), "Thomas Krause");
-    private static readonly Benutzer Instandhaltung2 = new(new BenutzerKennung("proto:instand2"), "Anna Weber");
-    private static readonly Benutzer Schichtleitung1 = new(new BenutzerKennung("proto:leitung1"), "Erika Leitung");
-    private static readonly Benutzer Administration1 = new(new BenutzerKennung("proto:admin1"), "Max Admin");
 
     public KontrolleingriffServiceTests()
     {
-        _verbindung = new SqliteConnection("DataSource=:memory:");
-        _verbindung.Open();
-
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_verbindung)
-            .Options;
-
-        using (var initDb = new AppDbContext(options))
-        {
-            initDb.Database.Migrate();
-        }
-
-        _dbContextFactory = new TestDbContextFactory(options);
-        _benutzerKontext = new TestBenutzerKontext();
-        _service = new KontrolleingriffService(_dbContextFactory, _benutzerKontext);
+        _dbContextFactory = _umgebung.DbContextFactory;
+        _service = _umgebung.KontrolleingriffService;
     }
 
-    public void Dispose() => _verbindung.Dispose();
+    public void Dispose() => _umgebung.Dispose();
 
-    private void AlsBenutzer(Benutzer benutzer, params Rolle[] rollen) =>
-        _benutzerKontext.Setzen(benutzer, rollen);
+    private void AlsBenutzer(Benutzer benutzer, params Rolle[] rollen) => _umgebung.AlsBenutzer(benutzer, rollen);
 
-    private async Task<IReadOnlyList<AuditLogEintrag>> AuditEintraegeAsync()
-    {
-        await using var db = await _dbContextFactory.CreateDbContextAsync();
-        return await db.AuditLogEintraege.OrderBy(a => a.Id).ToListAsync();
-    }
+    private Task<IReadOnlyList<AuditLogEintrag>> AuditEintraegeAsync() => _umgebung.AuditEintraegeAsync();
 
     [Fact]
     public async Task FreigebenAsync_GleicheKennung_WirftVierAugenVerletzung()
@@ -308,27 +282,43 @@ public sealed class KontrolleingriffServiceTests : IDisposable
     [Fact]
     public async Task FreigebenAsync_AbgelaufeneZeugenbestaetigung_WirftVierAugenVerletzung()
     {
-        var kurzeGueltigkeit = new KontrolleingriffService(_dbContextFactory, _benutzerKontext, TimeSpan.FromMinutes(15));
-
         AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
-        var anforderung = await kurzeGueltigkeit.AnfordernAsync(1, "Alleinbesetzung");
-        await kurzeGueltigkeit.FreigabeMitZeugeAnfordernAsync(anforderung.Id, "Alleinbesetzung");
+        var anforderung = await _service.AnfordernAsync(1, "Alleinbesetzung");
+        await _service.FreigabeMitZeugeAnfordernAsync(anforderung.Id, "Alleinbesetzung");
 
         AlsBenutzer(Schichtleitung1, Rolle.Schichtleitung);
-        await kurzeGueltigkeit.AlsZeugeBestaetigenAsync(anforderung.Id);
+        await _service.AlsZeugeBestaetigenAsync(anforderung.Id);
 
-        // Bestaetigungszeitpunkt manipuliert in die Vergangenheit, damit die
-        // Gueltigkeit (15 Minuten) nachweislich abgelaufen ist.
-        await using (var db = await _dbContextFactory.CreateDbContextAsync())
-        {
-            var geladen = await db.KontrolleingriffAnforderungen.SingleAsync(a => a.Id == anforderung.Id);
-            geladen.ZeugeBestaetigtAm = DateTime.UtcNow.AddMinutes(-20);
-            await db.SaveChangesAsync();
-        }
+        // Gültigkeit der Zeugenbestätigung: 15 Minuten. Uhr im Test weiterstellen
+        // statt zu warten oder Datenbankwerte zu manipulieren.
+        _umgebung.Uhr.Weiter(TimeSpan.FromMinutes(15) + TimeSpan.FromSeconds(1));
 
         AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
-        await Assert.ThrowsAsync<VierAugenVerletzungException>(
-            () => kurzeGueltigkeit.FreigebenAsync(anforderung.Id));
+        var ausnahme = await Assert.ThrowsAsync<VierAugenVerletzungException>(
+            () => _service.FreigebenAsync(anforderung.Id));
+
+        Assert.Contains("abgelaufen", ausnahme.Message);
+        Assert.Equal(KontrolleingriffStatus.ZeugeBestaetigt, await _umgebung.StatusAsync(anforderung.Id));
+        var audit = await AuditEintraegeAsync();
+        Assert.Contains(audit, e => e.Kategorie == AuditKategorie.ZugriffVerweigert && e.Begruendung!.Contains("abgelaufen"));
+    }
+
+    [Fact]
+    public async Task FreigebenAsync_ZeugenbestaetigungGeradeNochGueltig_GibtFrei()
+    {
+        AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
+        var anforderung = await _service.AnfordernAsync(1, "Alleinbesetzung");
+        await _service.FreigabeMitZeugeAnfordernAsync(anforderung.Id, "Alleinbesetzung");
+
+        AlsBenutzer(Schichtleitung1, Rolle.Schichtleitung);
+        await _service.AlsZeugeBestaetigenAsync(anforderung.Id);
+
+        _umgebung.Uhr.Weiter(TimeSpan.FromMinutes(15));
+
+        AlsBenutzer(Instandhaltung1, Rolle.Instandhaltung);
+        var ergebnis = await _service.FreigebenAsync(anforderung.Id);
+
+        Assert.Equal(KontrolleingriffStatus.Freigegeben, ergebnis.Status);
     }
 
     [Fact]
@@ -364,7 +354,7 @@ public sealed class KontrolleingriffServiceTests : IDisposable
 
         // Simuliert eine zweite, schon länger offene Ansicht derselben
         // Anforderung: geladen, als ihr Status noch "Angefordert" war.
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_verbindung).Options;
+        var options = _umgebung.Optionen;
         var veralteterKontext = new AppDbContext(options);
         _ = await veralteterKontext.KontrolleingriffAnforderungen.SingleAsync(a => a.Id == anforderung.Id);
 
@@ -379,7 +369,7 @@ public sealed class KontrolleingriffServiceTests : IDisposable
         // Prüfungen lassen die Aktion zu, aber das Speichern scheitert am
         // Concurrency-Token (Status in der Datenbank ist längst "Freigegeben").
         var einmaligerKontextMitVeraltetemStand = new EinmalVeralteterKontextFactory(options, veralteterKontext);
-        var dienstMitVeralteterAnsicht = new KontrolleingriffService(einmaligerKontextMitVeraltetemStand, _benutzerKontext);
+        var dienstMitVeralteterAnsicht = _umgebung.NeuerKontrolleingriffService(einmaligerKontextMitVeraltetemStand);
 
         var ausnahme = await Assert.ThrowsAsync<GleichzeitigkeitskonfliktException>(
             () => dienstMitVeralteterAnsicht.AblehnenAsync(anforderung.Id, "Zu spät"));
@@ -511,39 +501,6 @@ public sealed class KontrolleingriffServiceTests : IDisposable
             }
 
             return new AppDbContext(_options);
-        }
-    }
-
-    private sealed class TestDbContextFactory : IDbContextFactory<AppDbContext>
-    {
-        private readonly DbContextOptions<AppDbContext> _options;
-
-        public TestDbContextFactory(DbContextOptions<AppDbContext> options) => _options = options;
-
-        public AppDbContext CreateDbContext() => new(_options);
-    }
-
-    /// <summary>
-    /// Frei steuerbarer <see cref="IBenutzerKontext"/> für Tests: erlaubt, im
-    /// Unterschied zu <see cref="PrototypBenutzerKontext"/>, beliebige
-    /// Kombinationen aus Kennung, Anzeigename und Rollen, auch zwei
-    /// verschiedene Kennungen mit demselben Anzeigenamen (Regressionstest).
-    /// </summary>
-    private sealed class TestBenutzerKontext : IBenutzerKontext
-    {
-        public Benutzer AktuellerBenutzer { get; private set; } = new(new BenutzerKennung("proto:unset"), "Unset");
-
-        public IReadOnlySet<Rolle> Rollen { get; private set; } = new HashSet<Rolle>();
-
-        public event EventHandler? BenutzerGewechselt;
-
-        public bool HatBerechtigung(Berechtigung berechtigung) => RollenBerechtigungen.Hat(Rollen, berechtigung);
-
-        public void Setzen(Benutzer benutzer, params Rolle[] rollen)
-        {
-            AktuellerBenutzer = benutzer;
-            Rollen = rollen.ToHashSet();
-            BenutzerGewechselt?.Invoke(this, EventArgs.Empty);
         }
     }
 }

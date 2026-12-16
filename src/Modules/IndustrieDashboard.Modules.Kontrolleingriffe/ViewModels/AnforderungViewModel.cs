@@ -1,6 +1,7 @@
 using IndustrieDashboard.Core.Enums;
 using IndustrieDashboard.Core.Interfaces;
 using IndustrieDashboard.Core.Models;
+using IndustrieDashboard.Core.Regeln;
 using IndustrieDashboard.Shared.Mvvm;
 
 namespace IndustrieDashboard.Modules.Kontrolleingriffe.ViewModels;
@@ -85,7 +86,7 @@ public class AnforderungViewModel : ViewModelBase
         private set => SetProperty(ref _darfFreigabeMitZeugeAnfordern, value);
     }
 
-    /// <summary>Zeugenpfad, Schritt 2: nur eine dritte Person mit Zeugen-Berechtigung (Schichtleitung).</summary>
+    /// <summary>Zeugenpfad, Schritt 2: nur eine andere Person als die anfordernde/freigebende, mit Zeugen-Berechtigung (Schichtleitung).</summary>
     public bool DarfAlsZeugeBestaetigen
     {
         get => _darfAlsZeugeBestaetigen;
@@ -114,21 +115,24 @@ public class AnforderungViewModel : ViewModelBase
             _benutzerKontext.AktuellerBenutzer.Kennung.Wert,
             StringComparison.Ordinal);
 
-        var nochOffen = Status is KontrolleingriffStatus.Angefordert
-            or KontrolleingriffStatus.ZeugeAngefragt
-            or KontrolleingriffStatus.ZeugeBestaetigt;
+        var nochOffen = KontrolleingriffUebergaenge.OffeneStatus.Contains(Status);
 
         var hatFreigebenRecht = _benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffFreigeben);
         var hatAblehnenRecht = _benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffAblehnen);
         var hatZeugeRecht = _benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffAlsZeugeBestaetigen);
         var hatAnfordernRecht = _benutzerKontext.HatBerechtigung(Berechtigung.KontrolleingriffAnfordern);
 
-        DarfFreigeben = hatFreigebenRecht && nochOffen && (!istEigene || Status == KontrolleingriffStatus.ZeugeBestaetigt);
-        DarfAblehnen = hatAblehnenRecht && nochOffen && !istEigene;
+        // Dieselbe Positivliste wie im Dienst (KontrolleingriffUebergaenge).
+        var freigabeArt = istEigene ? KontrolleingriffAktion.Selbstfreigabe : KontrolleingriffAktion.Fremdfreigabe;
+        DarfFreigeben = hatFreigebenRecht && KontrolleingriffUebergaenge.IstErlaubt(freigabeArt, Status);
+        DarfAblehnen = hatAblehnenRecht && !istEigene
+            && KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.Ablehnen, Status);
         DarfZurueckziehen = hatAnfordernRecht && istEigene
-            && Status is KontrolleingriffStatus.Angefordert or KontrolleingriffStatus.ZeugeAngefragt;
-        DarfFreigabeMitZeugeAnfordern = hatFreigebenRecht && istEigene && Status == KontrolleingriffStatus.Angefordert;
-        DarfAlsZeugeBestaetigen = hatZeugeRecht && !istEigene && Status == KontrolleingriffStatus.ZeugeAngefragt;
+            && KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.Zurueckziehen, Status);
+        DarfFreigabeMitZeugeAnfordern = hatFreigebenRecht && istEigene
+            && KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.FreigabeMitZeugeAnfordern, Status);
+        DarfAlsZeugeBestaetigen = hatZeugeRecht && !istEigene
+            && KontrolleingriffUebergaenge.IstErlaubt(KontrolleingriffAktion.AlsZeugeBestaetigen, Status);
 
         FreigabeHinweis = BerechneFreigabeHinweis(istEigene, hatFreigebenRecht, nochOffen);
     }
@@ -148,6 +152,11 @@ public class AnforderungViewModel : ViewModelBase
         if (istEigene && Status != KontrolleingriffStatus.ZeugeBestaetigt)
         {
             return "Freigabe durch andere Person nötig (bei Alleinbesetzung: 'Freigabe mit Zeuge').";
+        }
+
+        if (!istEigene && Status != KontrolleingriffStatus.Angefordert)
+        {
+            return "Im Zeugenpfad schließt die anfordernde Person die Freigabe selbst ab.";
         }
 
         return string.Empty;

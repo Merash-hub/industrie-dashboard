@@ -3,49 +3,95 @@ using IndustrieDashboard.Core.Interfaces;
 using IndustrieDashboard.Core.Models;
 using IndustrieDashboard.Modules.Dashboard.ViewModels;
 using IndustrieDashboard.Shared.Events;
+using IndustrieDashboard.Tests.Hilfen;
 using LiveChartsCore.SkiaSharpView;
 using Xunit;
 
 namespace IndustrieDashboard.Tests.Modules;
 
 /// <summary>
-/// Deckt die Anbindung von <see cref="DashboardViewModel"/> an den geteilten
-/// <see cref="IVerlaufsDienst"/> ab (Spezifikation Teil B): Ein zweites, nach
-/// einem Modulwechsel neu erzeugtes ViewModel sieht sofort den bisherigen
-/// Verlauf, und es bleiben keine Abonnenten des ersten ViewModels zurück.
+/// Deckt die Anbindung von <see cref="DashboardViewModel"/> an den
+/// <see cref="IMaschinenAnzeigeDienst"/> ab: Verlauf überdauert einen
+/// Modulwechsel (Spezifikation Teil B), keine zurückbleibenden Abonnenten,
+/// und ohne Leserecht fragt das ViewModel den Dienst gar nicht erst.
 /// </summary>
 public sealed class DashboardViewModelTests
 {
+    private static readonly Benutzer Testperson = new(new BenutzerKennung("proto:test"), "Test Benutzer");
+
     [Fact]
     public async Task InitialisierenAsync_ZweitesViewModel_SiehtVerlaufDesErstenOhneZurueckbleibendeAbonnenten()
     {
-        var maschinenDatenQuelle = new FakeMaschinenDatenQuelle();
-        var benutzerKontext = new FakeBenutzerKontext();
-        var kontrolleingriffService = new FakeKontrolleingriffService();
-        var eventAggregator = new EventAggregator();
-        var verlaufsDienst = new FakeVerlaufsDienst
-        {
-            Momentaufnahme = new List<Anzeigepunkt> { new(DateTime.UtcNow, 42, 40, 44) }
-        };
+        var anzeigeDienst = new FakeAnzeigeDienst();
+        var benutzerKontext = new TestBenutzerKontext();
+        benutzerKontext.Setzen(Testperson, Rolle.Instandhaltung);
 
-        var erstesViewModel = new DashboardViewModel(maschinenDatenQuelle, kontrolleingriffService, benutzerKontext, verlaufsDienst, eventAggregator);
+        var erstesViewModel = NeuesViewModel(anzeigeDienst, benutzerKontext);
         await erstesViewModel.InitialisierenAsync();
 
-        Assert.Equal(1, verlaufsDienst.AnzahlAbonnenten);
+        Assert.Equal(2, anzeigeDienst.AnzahlAbonnenten);
         Assert.Contains(42.0, WerteDerErstenSerie(erstesViewModel));
 
         erstesViewModel.Dispose();
-        Assert.Equal(0, verlaufsDienst.AnzahlAbonnenten);
+        Assert.Equal(0, anzeigeDienst.AnzahlAbonnenten);
+        Assert.Equal(0, benutzerKontext.AnzahlAbonnenten);
 
-        var zweitesViewModel = new DashboardViewModel(maschinenDatenQuelle, kontrolleingriffService, benutzerKontext, verlaufsDienst, eventAggregator);
+        var zweitesViewModel = NeuesViewModel(anzeigeDienst, benutzerKontext);
         await zweitesViewModel.InitialisierenAsync();
 
-        Assert.Equal(1, verlaufsDienst.AnzahlAbonnenten);
+        Assert.Equal(2, anzeigeDienst.AnzahlAbonnenten);
         Assert.Contains(42.0, WerteDerErstenSerie(zweitesViewModel));
 
         zweitesViewModel.Dispose();
-        Assert.Equal(0, verlaufsDienst.AnzahlAbonnenten);
+        Assert.Equal(0, anzeigeDienst.AnzahlAbonnenten);
     }
+
+    [Fact]
+    public async Task InitialisierenAsync_BedienerOhneAuswertungsrecht_LiestKeinenVerlaufUndZeigtHinweis()
+    {
+        var anzeigeDienst = new FakeAnzeigeDienst();
+        var benutzerKontext = new TestBenutzerKontext();
+        benutzerKontext.Setzen(Testperson, Rolle.Bediener);
+
+        var viewModel = NeuesViewModel(anzeigeDienst, benutzerKontext);
+        await viewModel.InitialisierenAsync();
+
+        Assert.Equal(1, anzeigeDienst.MaschinenAbrufe);
+        Assert.Equal(0, anzeigeDienst.VerlaufAbrufe);
+        Assert.False(viewModel.DarfAuswertungSehen);
+        Assert.True(viewModel.KeineAuswertungsBerechtigung);
+        Assert.Empty(WerteDerErstenSerie(viewModel));
+    }
+
+    [Fact]
+    public async Task InitialisierenAsync_OhneRolle_LiestWederMaschinenNochVerlauf()
+    {
+        var anzeigeDienst = new FakeAnzeigeDienst();
+        var benutzerKontext = new TestBenutzerKontext();
+        benutzerKontext.Setzen(Testperson);
+
+        var viewModel = NeuesViewModel(anzeigeDienst, benutzerKontext);
+        await viewModel.InitialisierenAsync();
+
+        Assert.Equal(0, anzeigeDienst.MaschinenAbrufe);
+        Assert.Equal(0, anzeigeDienst.VerlaufAbrufe);
+        Assert.Empty(viewModel.Maschinen);
+    }
+
+    [Fact]
+    public void StoppAnfordern_HinweisNenntKeinenNotHalt()
+    {
+        var benutzerKontext = new TestBenutzerKontext();
+        benutzerKontext.Setzen(Testperson, Rolle.Bediener);
+
+        var viewModel = NeuesViewModel(new FakeAnzeigeDienst(), benutzerKontext);
+
+        Assert.Contains("Kein Not-Halt", viewModel.StoppAnfordernHinweis);
+        Assert.Equal("Kein Not-Halt. Not-Halt nur an der Maschine.", DashboardViewModel.KeinNotHaltHinweis);
+    }
+
+    private static DashboardViewModel NeuesViewModel(FakeAnzeigeDienst anzeigeDienst, TestBenutzerKontext benutzerKontext) =>
+        new(anzeigeDienst, new FakeKontrolleingriffService(), benutzerKontext, new EventAggregator());
 
     private static IEnumerable<double> WerteDerErstenSerie(DashboardViewModel viewModel)
     {
@@ -53,57 +99,37 @@ public sealed class DashboardViewModelTests
         return Assert.IsAssignableFrom<IEnumerable<double>>(serie.Values);
     }
 
-    private sealed class FakeVerlaufsDienst : IVerlaufsDienst
+    private sealed class FakeAnzeigeDienst : IMaschinenAnzeigeDienst
     {
-        public IReadOnlyList<Anzeigepunkt> Momentaufnahme { get; set; } = Array.Empty<Anzeigepunkt>();
+        public int MaschinenAbrufe { get; private set; }
+
+        public int VerlaufAbrufe { get; private set; }
+
+        public event EventHandler<MaschinenwertAktualisiertEventArgs>? WertAktualisiert;
 
         public event EventHandler? VerlaufAktualisiert;
 
-        public int AnzahlAbonnenten => VerlaufAktualisiert?.GetInvocationList().Length ?? 0;
+        public int AnzahlAbonnenten =>
+            (WertAktualisiert?.GetInvocationList().Length ?? 0) + (VerlaufAktualisiert?.GetInvocationList().Length ?? 0);
 
-        public void StarteErfassung()
+        public Task<IReadOnlyList<Maschine>> GetMaschinenAsync(CancellationToken ct = default)
         {
+            MaschinenAbrufe++;
+            return Task.FromResult<IReadOnlyList<Maschine>>(Array.Empty<Maschine>());
         }
 
-        public void StoppeErfassung()
+        public Task<IReadOnlyList<Anzeigepunkt>> GetAuslastungsVerlaufAsync(CancellationToken ct = default)
         {
-        }
-    }
-
-    private sealed class FakeMaschinenDatenQuelle : IMaschinenDatenQuelle
-    {
-        public event EventHandler<MaschinenwertAktualisiertEventArgs>? WertAktualisiert;
-
-        public Task<IReadOnlyList<Maschine>> GetMaschinenAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<Maschine>>(Array.Empty<Maschine>());
-
-        public void StartUeberwachung()
-        {
+            VerlaufAbrufe++;
+            return Task.FromResult<IReadOnlyList<Anzeigepunkt>>(new List<Anzeigepunkt> { new(DateTime.UtcNow, 42, 40, 44) });
         }
 
-        public void StopUeberwachung()
+        // Nur zur vollständigen Schnittstellenerfüllung; in diesen Tests ungenutzt.
+        public void Ausloesen()
         {
+            WertAktualisiert?.Invoke(this, new MaschinenwertAktualisiertEventArgs { MaschineId = 1, NeuerWert = 1, Status = MaschinenStatus.Laeuft });
+            VerlaufAktualisiert?.Invoke(this, EventArgs.Empty);
         }
-
-        // Nur zur vollständigen Schnittstellenerfüllung; in diesem Test ungenutzt.
-        public void Ausloesen(MaschinenwertAktualisiertEventArgs e) => WertAktualisiert?.Invoke(this, e);
-    }
-
-    private sealed class FakeBenutzerKontext : IBenutzerKontext
-    {
-        public Benutzer AktuellerBenutzer { get; } = new(new BenutzerKennung("proto:test"), "Test Benutzer");
-
-        public IReadOnlySet<Rolle> Rollen { get; } = new HashSet<Rolle> { Rolle.Instandhaltung };
-
-        // Wird in diesem Test nie ausgelöst; leere Zugriffsmethoden statt eines
-        // Feldes, damit der Compiler kein ungenutztes Ereignis meldet (CS0067).
-        public event EventHandler? BenutzerGewechselt
-        {
-            add { }
-            remove { }
-        }
-
-        public bool HatBerechtigung(Berechtigung berechtigung) => true;
     }
 
     private sealed class FakeKontrolleingriffService : IKontrolleingriffService

@@ -9,12 +9,22 @@ namespace IndustrieDashboard.Identity.Windows;
 public interface IGruppenPruefer
 {
     /// <summary>
-    /// Liefert <c>true</c>, wenn die Identität Mitglied der Gruppe
-    /// <paramref name="gruppenname"/> ist. Lässt sich die Gruppe nicht zu
-    /// einer SID auflösen (z. B. Schreibfehler in der Konfiguration, Gruppe
-    /// existiert nicht), liefert die Methode <c>false</c> und füllt
-    /// <paramref name="aufloesungsFehler"/> mit einer Begründung - niemals
-    /// "im Zweifel erlauben" (Spezifikation A7).
+    /// Prüft, ob die Identität Mitglied der Gruppe <paramref name="gruppenname"/>
+    /// ist. Lässt sich die Gruppe nicht zu einer SID auflösen (z. B. Schreibfehler
+    /// in der Konfiguration, Gruppe existiert nicht) oder ist sie zu breit, ist
+    /// <see cref="GruppenPruefErgebnis.IstMitglied"/> <c>false</c> und
+    /// <see cref="GruppenPruefErgebnis.Aufloesungsfehler"/> enthält die
+    /// Begründung - niemals "im Zweifel erlauben" (Spezifikation A7).
     /// </summary>
-    bool IstMitglied(string gruppenname, out string? aufloesungsFehler);
+    GruppenPruefErgebnis Pruefe(string gruppenname);
+}
+
+/// <summary>
+/// Ergebnis einer Gruppenprüfung. <see cref="GruppenSid"/> ist die aufgelöste
+/// SID der Gruppe (auch bei fehlender Mitgliedschaft, damit im Anmelde-Audit
+/// nachvollziehbar ist, auf welche Gruppe ein Name tatsächlich zeigt).
+/// </summary>
+public sealed record GruppenPruefErgebnis(bool IstMitglied, string? GruppenSid, string? Aufloesungsfehler)
+{
+    public static GruppenPruefErgebnis Fehler(string grund, string? gruppenSid = null) => new(false, gruppenSid, grund);
 }

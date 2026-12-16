@@ -58,6 +58,10 @@
             <StackPanel Grid.Row="0">
                 <TextBlock Text="Offene Anforderungen" FontWeight="Medium" Margin="0,0,0,8" />
 
+                <TextBlock Text="Keine Berechtigung, Kontrolleingriff-Anforderungen anzusehen."
+                           FontStyle="Italic" Opacity="0.6" Margin="0,0,0,8"
+                           Visibility="{Binding KeineAnforderungsBerechtigung, Converter={StaticResource BoolZuSichtbarkeit}}" />
+
                 <TextBlock Text="Aktuell keine offenen Anforderungen."
                            FontStyle="Italic" Opacity="0.6" Margin="0,0,0,8"
                            Visibility="{Binding KeineOffenenAnforderungen, Converter={StaticResource BoolZuSichtbarkeit}}" />
@@ -134,7 +138,7 @@
                                                 HorizontalAlignment="Left" />
                                     </StackPanel>
 
-                                    <!-- Zeugenpfad: Bestätigung durch eine dritte Person (Schichtleitung) -->
+                                    <!-- Zeugenpfad: Bestätigung durch eine andere Person als die anfordernde/freigebende (Schichtleitung) -->
                                     <Button Content="Als Zeuge bestätigen"
                                             Style="{StaticResource MaterialDesignOutlinedButton}"
                                             Command="{Binding DataContext.AlsZeugeBestaetigenCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -149,8 +153,13 @@
                 </ItemsControl>
             </StackPanel>
 
-            <!-- Audit-Trail -->
-            <StackPanel Grid.Row="2">
+            <!-- Audit-Trail: nur mit AuditLogLesen (Schichtleitung, Administration) -->
+            <TextBlock Grid.Row="2"
+                       Text="Audit-Trail: keine Berechtigung (nur Schichtleitung und Administration)."
+                       FontStyle="Italic" Opacity="0.6"
+                       Visibility="{Binding KeineAuditBerechtigung, Converter={StaticResource BoolZuSichtbarkeit}}" />
+            <StackPanel Grid.Row="2"
+                        Visibility="{Binding DarfAuditSehen, Converter={StaticResource BoolZuSichtbarkeit}}">
                 <TextBlock Text="Audit-Trail (letzte 100 Einträge)" FontWeight="Medium" Margin="0,0,0,8" />
                 <DataGrid ItemsSource="{Binding AuditEintraege}"
                           AutoGenerateColumns="False"
